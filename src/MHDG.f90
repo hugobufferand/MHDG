@@ -4,6 +4,7 @@ PROGRAM MHDG
 
   IMPLICIT NONE
   LOGICAL :: time_finished
+  LOGICAL :: do_time_adapt, level_adapted
   TYPE(newton_result_t) :: newton_result
 
   ! Initialize MPI
@@ -189,6 +190,7 @@ PROGRAM MHDG
   !                  TIME LOOP
   !*******************************************************
   it = it0
+  level_adapted = .FALSE. ! adapt_before_reduce: mesh already adapted at the current D
   DO ! ************ TIME LOOP *********************
      CALL advance_time_step(newton_result,time_finished)
      IF (time_finished) EXIT
@@ -229,37 +231,65 @@ PROGRAM MHDG
               CALL setSolName(save_name, mesh_name, it, .TRUE., .TRUE.)
               CALL HDF5_save_solution(save_name)
 
-              ! Converged at the minimum diffusion: the ramp is complete
-              IF (phys%diff_n .LE. switch%diffmin*(1.d0 + 1.d-10)) THEN
+              do_time_adapt = adapt%adaptivity .AND. adapt%time_adapt .AND. (MOD(it,adapt%freq_t_adapt) .EQ. 0)
+
+              ! adapt_before_reduce: first adapt the mesh and re-converge at the same diffusion,
+              ! so that a solve never sees a new mesh and a new diffusion at the same time
+              IF (switch%adapt_before_reduce .AND. do_time_adapt .AND. .NOT. level_adapted) THEN
                  IF (MPIvar%glob_id .EQ. 0) THEN
                     WRITE (6, *) "**********************************************"
-                    WRITE (6, *) "Minimum diffusion reached: diffusion ramp done"
+                    WRITE (6, *) "Adapting the mesh at constant diffusion"
                     WRITE (6, *) "**********************************************"
                  END IF
-                 EXIT
-              END IF
-
-              ! reduce diffusion
-              CALL reduce_diffusion()
-
-              ! update sol%u0
-              CALL update_solution()
-              time%it = 0
-
-              ! update sol%u_conv = sol%u, sol%q_conv = sol%q
-              CALL update_uconv_qconv(sol%u, sol%q)
-              CALL free_mesh_loc(Mesh_prec)
-              CALL deep_copy_mesh_struct(Mesh, Mesh_prec)
-
-              ! call the adaptive procedure if time refinement is on
-              IF((adapt%adaptivity) .AND. (adapt%time_adapt) .AND. (MOD(it,adapt%freq_t_adapt) .EQ. 0)) THEN
+                 CALL update_solution()
+                 time%it = 0
+                 CALL update_uconv_qconv(sol%u, sol%q)
+                 CALL free_mesh_loc(Mesh_prec)
+                 CALL deep_copy_mesh_struct(Mesh, Mesh_prec)
 
                  CALL adaptivity
 
                  CALL update_u0(sol%u)
                  CALL free_mesh_loc(Mesh_prec)
                  CALL deep_copy_mesh_struct(Mesh, Mesh_prec)
-              ENDIF
+                 level_adapted = .TRUE.
+              ELSE
+                 level_adapted = .FALSE.
+
+                 ! Converged at the minimum diffusion: the ramp is complete
+                 IF (phys%diff_n .LE. switch%diffmin*(1.d0 + 1.d-10)) THEN
+                    IF (MPIvar%glob_id .EQ. 0) THEN
+                       WRITE (6, *) "**********************************************"
+                       WRITE (6, *) "Minimum diffusion reached: diffusion ramp done"
+                       WRITE (6, *) "**********************************************"
+                    END IF
+                    EXIT
+                 END IF
+
+                 ! reduce diffusion
+                 CALL reduce_diffusion()
+
+                 ! update sol%u0
+                 CALL update_solution()
+                 time%it = 0
+
+                 ! update sol%u_conv = sol%u, sol%q_conv = sol%q
+                 CALL update_uconv_qconv(sol%u, sol%q)
+                 CALL free_mesh_loc(Mesh_prec)
+                 CALL deep_copy_mesh_struct(Mesh, Mesh_prec)
+
+                 ! call the adaptive procedure if time refinement is on
+                 ! (adapt_before_reduce: the mesh was adapted at the previous diffusion)
+                 IF (do_time_adapt .AND. .NOT. switch%adapt_before_reduce) THEN
+
+                    CALL adaptivity
+
+                    CALL update_u0(sol%u)
+                    CALL free_mesh_loc(Mesh_prec)
+                    CALL deep_copy_mesh_struct(Mesh, Mesh_prec)
+                 ENDIF
+
+              END IF
 
               ! compute dt
            ELSE
@@ -289,6 +319,8 @@ PROGRAM MHDG
               CALL update_u0(sol%u)
               CALL free_mesh_loc(Mesh_prec)
               CALL deep_copy_mesh_struct(Mesh, Mesh_prec)
+              ! the next converged state at this diffusion is on an adapted mesh
+              level_adapted = .TRUE.
            ENDIF
 
         END IF
