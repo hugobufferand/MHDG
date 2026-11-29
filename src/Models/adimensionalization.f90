@@ -155,6 +155,7 @@ SUBROUTINE adimensionalization()
   phys%neutral_flux_limiter_eps = phys%neutral_flux_limiter_eps/(L0*n0/t0)
   phys%neutral_flux_limiter_fs_flux_min = phys%neutral_flux_limiter_fs_flux_min/(L0*n0/t0)
   switch%diffmin = switch%diffmin/D0
+  switch%diff_levels = switch%diff_levels/D0
 #ifdef KEQUATION
   phys%diff_k_max = phys%diff_k_max/D0
   phys%diff_k_min = phys%diff_k_min/D0

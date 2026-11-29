@@ -1972,8 +1972,22 @@ ENDSUBROUTINE update_delta_te
   SUBROUTINE reduce_diffusion()
     ! Update the diffusion, the elemental matrices and the solution.
     ! The last reduction stops exactly at diffmin (all coefficients keep their ratios).
+    ! With SWITCH_LST diff_levels, D goes to the next listed value below the current one
+    ! instead (a variable factor: big steps at high D, small ones near the target).
     REAL*8 :: factor
+    INTEGER :: i
     factor = switch%diffred
+    IF (switch%n_diff_levels > 0) THEN
+       IF (switch%diffmin > 0.d0) THEN
+          factor = switch%diffmin/phys%diff_n
+       END IF
+       DO i = 1, switch%n_diff_levels
+          IF (switch%diff_levels(i) < phys%diff_n*(1.d0 - 1.d-6)) THEN
+             factor = switch%diff_levels(i)/phys%diff_n
+             EXIT
+          END IF
+       END DO
+    END IF
     IF (switch%diffmin > 0.d0 .AND. phys%diff_n*factor < switch%diffmin) factor = switch%diffmin/phys%diff_n
     IF (MPIvar%glob_id .EQ. 0) THEN
        WRITE (6, *) "************************************************"
