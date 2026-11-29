@@ -38,6 +38,7 @@ SUBROUTINE READ_input()
   REAL*8                :: dt0, R0, diff_n, diff_u, tau(1:7), tNr, tTM, div, Tbg, neutralp_lambda
   REAL*8                :: tfi, a, bohmth,bohm_energy_thresh, q, diffred, diffmin
   REAL*8                :: diff_levels(200)
+  LOGICAL               :: adapt_before_reduce
   INTEGER               :: i_lev
   REAL*8, PARAMETER     :: time_input_unset = -HUGE(1.d0)
   REAL*8                :: t_start, t_final
@@ -121,7 +122,7 @@ SUBROUTINE READ_input()
 
   ! Defining the variables to READ from the file
   NAMELIST /SWITCH_LST/ steady,read_gmsh, readMeshFromSol, set_2d_order, order_2d, gmsh2h5, axisym,external_heating, impurity_radiation, init, driftdia, driftexb, testcase, OhmicSrc, ME,diff_reverse_Ip, target_variable, RMP, Ripple, psdtime, diffred, diffmin, &
-       & diff_levels, shockcp, limrho, difcor, thresh, filter, decoup, ckeramp, saveNR, saveTau, transport_1d, fixdPotLim, dirivortcore,dirivortlim, convvort,pertini,&
+       & diff_levels, adapt_before_reduce, shockcp, limrho, difcor, thresh, filter, decoup, ckeramp, saveNR, saveTau, transport_1d, fixdPotLim, dirivortcore,dirivortlim, convvort,pertini,&
        & logrho,bxgradb,flux_limiter,import_diffusion_1D,neutral_perpendicular_diffusion,&
        & neutral_wall_sources_in_elements,neutral_flux_limiter_save_2d
   NAMELIST /INPUT_LST/ field_path, field_dimensions,field_from_grid,compute_from_flux,divide_by_2pi, jtor_path, jtor_dimensions,external_heating_path,external_heating_from_grid, save_folder,puff_path,puff_dimension,target_density_path,target_density_dimension,target_density_xpr_path,target_density_xpr_dimension,zeff_path,zeff_dimension, diffusion_1D_path, transport_model_path, impurity_model_path
@@ -205,6 +206,7 @@ SUBROUTINE READ_input()
   neutral_flux_limiter_mode = 'off'
   neutral_flux_limiter_save_2d = .FALSE.
   diff_levels = 0.d0
+  adapt_before_reduce = .FALSE.
   neutral_flux_limiter_tn_source = 'ti'
   neutral_flux_limiter_tn_eV = 0.d0
   neutral_flux_limiter_eps = 0.d0
@@ -438,6 +440,7 @@ SUBROUTINE READ_input()
   switch%diffmin          = diffmin
   switch%diff_levels      = diff_levels
   switch%n_diff_levels    = COUNT(diff_levels > 0.d0)
+  switch%adapt_before_reduce = adapt_before_reduce
   IF (switch%n_diff_levels > 0) THEN
      IF (ANY(diff_levels(switch%n_diff_levels+1:) > 0.d0) .OR. &
          ANY(diff_levels(2:switch%n_diff_levels) >= diff_levels(1:switch%n_diff_levels-1))) THEN
@@ -816,6 +819,9 @@ SUBROUTINE READ_input()
         WRITE (6, '(4X, 8ES11.3)') (diff_levels(i_lev), i_lev = 1, switch%n_diff_levels)
      ELSEIF (switch%psdtime) THEN
         PRINT *, '  Diffusion ramp: constant factor diffred = ', diffred
+     END IF
+     IF (switch%psdtime .AND. adapt_before_reduce) THEN
+        PRINT *, '  Diffusion ramp: mesh adapted and re-converged at each D before reducing it'
      END IF
      PRINT *, '----------------------------------------------------------------------'
      PRINT *, 'Parameter file loaded:'
