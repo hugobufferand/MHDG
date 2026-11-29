@@ -2542,39 +2542,42 @@ CONTAINS
 
     CHARACTER ( len = * ), INTENT(IN) :: source_file
     CHARACTER ( len = * ), INTENT(IN) :: destination_file
-    CHARACTER ( len = 255 ) :: temp_source_file
-    CHARACTER ( len = 255 ) :: temp_destination_file
-    CHARACTER ( len = 255 ) :: buffer
+    CHARACTER ( len = : ), ALLOCATABLE :: buffer
     INTEGER :: unit_in, unit_out
-    INTEGER :: ios
+    INTEGER :: ios, nbytes
 
-    temp_source_file = TRIM(ADJUSTL(source_file))
-    temp_destination_file = TRIM(ADJUSTL(destination_file))
-
+    ! Byte-for-byte copy (stream access): no limit on the line length. The former
+    ! line-by-line copy kept only 100 characters per line, which truncated the element
+    ! lines of high-order meshes (45 node numbers for P8) in the saved res/<mesh>_n<k>.msh.
     CALL get_unit ( unit_in )
-    ! Open the source file for reading
-    OPEN(unit=unit_in, file=source_file, status='old', action='read', iostat=ios)
+    OPEN(unit=unit_in, file=TRIM(ADJUSTL(source_file)), status='old', action='read', &
+         access='stream', form='unformatted', iostat=ios)
     IF (ios /= 0) THEN
        PRINT *, "Error opening source file:", source_file
        STOP
        RETURN
     END IF
+    INQUIRE(unit=unit_in, size=nbytes)
 
     CALL get_unit ( unit_out )
-    ! Open the destination file for writing
-    OPEN(unit=unit_out, file=destination_file, status='replace', action='write', iostat=ios)
+    OPEN(unit=unit_out, file=TRIM(ADJUSTL(destination_file)), status='replace', action='write', &
+         access='stream', form='unformatted', iostat=ios)
     IF (ios /= 0) THEN
        PRINT *, "Error opening destination file:", destination_file
        CLOSE(unit_in)
        RETURN
     END IF
 
-    ! Copy data from source to destination
-    DO
-       READ (unit_in, '(a)', iostat = ios ) buffer
-       IF (ios /= 0) EXIT ! Exit loop when end of file is reached
-       WRITE(unit_out, '(a)') buffer(1:100)
-    END DO
+    IF (nbytes > 0) THEN
+       ALLOCATE(CHARACTER(len=nbytes) :: buffer)
+       READ (unit_in, iostat=ios) buffer
+       IF (ios /= 0) THEN
+          PRINT *, "Error reading source file:", source_file
+       ELSE
+          WRITE (unit_out) buffer
+       END IF
+       DEALLOCATE(buffer)
+    END IF
 
     ! Close the files
     CLOSE(unit_in)
