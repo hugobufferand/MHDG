@@ -2032,29 +2032,29 @@ ENDSUBROUTINE update_delta_te
           WRITE(6, '(" *", 90("*"), "**")')
           WRITE(6, '(" *", 36X, "CODE TIMING ( Nthreads = ",i2,")", 26X, " *")') Nthreads
           WRITE(6, '(" *", 28X, "Cpu-time  (% tot)",6X,    "Run-time  (% tot)   Speedup/Nthreads ", 2X, " *")')
-          WRITE(6, '(" *", 2X,  "Precal. matr     : ", ES16.3," ("F4.1 "%)",1X,ES14.3," ("F4.1 "%)",8X,  F4.1 , 10X, " *")') &
+          WRITE(6, '(" *", 2X,  "Precal. matr     : ", ES16.3," (",F4.1,"%)",1X,ES14.3," (",F4.1,"%)",8X,  F4.1 , 10X, " *")') &
                &timing%cputpre,timing%cputpre/cputtot*100,timing%runtpre,timing%runtpre/runttot*100,timing%cputpre/timing%runtpre/Nthreads
-          WRITE(6, '(" *", 2X,  "Jacobian         : ", ES16.3," ("F4.1 "%)",1X,ES14.3," ("F4.1 "%)",8X,F4.1 , 10X, " *")')   &
+          WRITE(6, '(" *", 2X,  "Jacobian         : ", ES16.3," (",F4.1,"%)",1X,ES14.3," (",F4.1,"%)",8X,F4.1 , 10X, " *")')   &
                &timing%cputjac,timing%cputjac/cputtot*100,timing%runtjac,timing%runtjac/runttot*100,timing%cputjac/timing%runtjac/Nthreads
-          WRITE(6, '(" *", 2X,  "Mapping          : ", ES16.3," ("F4.1 "%)",1X,ES14.3," ("F4.1 "%)",8X,F4.1 , 10X, " *")')   &
+          WRITE(6, '(" *", 2X,  "Mapping          : ", ES16.3," (",F4.1,"%)",1X,ES14.3," (",F4.1,"%)",8X,F4.1 , 10X, " *")')   &
                &timing%cputmap,timing%cputmap/cputtot*100,timing%runtmap,timing%runtmap/runttot*100,timing%cputmap/timing%runtmap/Nthreads
-          WRITE(6, '(" *", 2X,  "Boundary cond.   : ", ES16.3," ("F4.1 "%)",1X,ES14.3," ("F4.1 "%)",8X,F4.1 , 10X, " *")')   &
+          WRITE(6, '(" *", 2X,  "Boundary cond.   : ", ES16.3," (",F4.1,"%)",1X,ES14.3," (",F4.1,"%)",8X,F4.1 , 10X, " *")')   &
                &timing%cputbcd,timing%cputbcd/cputtot*100,timing%runtbcd,timing%runtbcd/runttot*100,timing%cputbcd/timing%runtbcd/Nthreads
-          WRITE(6, '(" *", 2X,  "Assembly         : ", ES16.3," ("F4.1 "%)",1X,ES14.3," ("F4.1 "%)",8X,F4.1 , 10X, " *")')   &
+          WRITE(6, '(" *", 2X,  "Assembly         : ", ES16.3," (",F4.1,"%)",1X,ES14.3," (",F4.1,"%)",8X,F4.1 , 10X, " *")')   &
                &timing%cputass,timing%cputass/cputtot*100,timing%runtass,timing%runtass/runttot*100,timing%cputass/timing%runtass/Nthreads
-          WRITE(6, '(" *", 2X,  "Solve glob. syst.: ", ES16.3," ("F4.1 "%)",1X,ES14.3," ("F4.1 "%)",8X,F4.1 , 10X, " *")')   &
+          WRITE(6, '(" *", 2X,  "Solve glob. syst.: ", ES16.3," (",F4.1,"%)",1X,ES14.3," (",F4.1,"%)",8X,F4.1 , 10X, " *")')   &
                &timing%cputglb,timing%cputglb/cputtot*100,timing%runtglb,timing%runtglb/runttot*100,timing%cputglb/timing%runtglb/Nthreads
-          WRITE(6, '(" *", 2X,  "Element solution : ", ES16.3," ("F4.1 "%)",1X,ES14.3," ("F4.1 "%)",8X,F4.1 , 10X, " *")')   &
+          WRITE(6, '(" *", 2X,  "Element solution : ", ES16.3," (",F4.1,"%)",1X,ES14.3," (",F4.1,"%)",8X,F4.1 , 10X, " *")')   &
                &timing%cputsol,timing%cputsol/cputtot*100,timing%runtsol,timing%runtsol/runttot*100,timing%cputsol/timing%runtsol/Nthreads
           IF(adapt%adaptivity .EQV. .TRUE.) THEN
-             WRITE(6, '(" *", 2X,  "Adaptivity       : ", ES16.3," ("F4.1 "%)",1X,ES14.3," ("F4.1 "%)",8X,F4.1 , 10X, " *")')   &
+             WRITE(6, '(" *", 2X,  "Adaptivity       : ", ES16.3," (",F4.1,"%)",1X,ES14.3," (",F4.1,"%)",8X,F4.1 , 10X, " *")')   &
                   &timing%cputadapt,timing%cputadapt/cputtot*100,timing%runtadapt,timing%runtadapt/runttot*100,timing%cputadapt/timing%runtadapt/Nthreads
           ENDIF
 #ifdef PARALL
-          WRITE(6, '(" *", 2X,  "Communications   : ", ES16.3," ("F4.1 "%)",1X,ES14.3," ("F4.1 "%)",8X,F4.1 , 10X, " *")')   &
+          WRITE(6, '(" *", 2X,  "Communications   : ", ES16.3," (",F4.1,"%)",1X,ES14.3," (",F4.1,"%)",8X,F4.1 , 10X, " *")')   &
                &timing%cputcom,timing%cputcom/cputtot*100,timing%runtcom,timing%runtcom/runttot*100,timing%cputcom/timing%runtcom/Nthreads
 #endif
-          WRITE(6, '(" *", 2X, "Total time       : ", ES16.3," ("F5.1 "%)",1X,ES13.3," ("F5.1 "%)",6X,F5.1 , 10X, " *")')   &
+          WRITE(6, '(" *", 2X, "Total time       : ", ES16.3," (",F5.1,"%)",1X,ES13.3," (",F5.1,"%)",6X,F5.1 , 10X, " *")')   &
                cputtot,cputtot/cputtot*100,runttot,runttot/runttot*100,cputtot/runttot/Nthreads
           WRITE(6, '(" *", 90("*"), "**")')
           WRITE(6, *) " "
@@ -2075,43 +2075,43 @@ ENDSUBROUTINE update_delta_te
           ENDIF
           WRITE(6, '(" *", 28X, "Cpu-time  (% tot)",6X,    "Run-time  (% tot)   Speedup/Nthreads ", 2X, " *")')
           IF (lssolver%sollib .EQ. 1) THEN
-             WRITE(6, '(" *", 2X,  "Init. mat        : ", ES16.3," ("F4.1 "%)",1X,ES14.3," ("F4.1 "%)",8X,  F4.1 , 10X, " *")') &
+             WRITE(6, '(" *", 2X,  "Init. mat        : ", ES16.3," (",F4.1,"%)",1X,ES14.3," (",F4.1,"%)",8X,  F4.1 , 10X, " *")') &
                   &timing%clstime1,timing%clstime1/cputtot*100,timing%rlstime1,timing%rlstime1/runttot*100,timing%clstime1/timing%rlstime1/Nthreads
-             WRITE(6, '(" *", 2X,  "Check mat        : ", ES16.3," ("F4.1 "%)",1X,ES14.3," ("F4.1 "%)",8X,F4.1 , 10X, " *")') &
+             WRITE(6, '(" *", 2X,  "Check mat        : ", ES16.3," (",F4.1,"%)",1X,ES14.3," (",F4.1,"%)",8X,F4.1 , 10X, " *")') &
                   &timing%clstime2,timing%clstime2/cputtot*100,timing%rlstime2,timing%rlstime2/runttot*100,timing%clstime2/timing%rlstime2/Nthreads
-             WRITE(6, '(" *", 2X,  "Anal. mat        : ", ES16.3," ("F4.1 "%)",1X,ES14.3," ("F4.1 "%)",8X,F4.1 , 10X, " *")') &
+             WRITE(6, '(" *", 2X,  "Anal. mat        : ", ES16.3," (",F4.1,"%)",1X,ES14.3," (",F4.1,"%)",8X,F4.1 , 10X, " *")') &
                   &timing%clstime3,timing%clstime3/cputtot*100,timing%rlstime3,timing%rlstime3/runttot*100,timing%clstime3/timing%rlstime3/Nthreads
-             WRITE(6, '(" *", 2X,  "Build mat        : ", ES16.3," ("F4.1 "%)",1X,ES14.3," ("F4.1 "%)",8X,F4.1 , 10X, " *")') &
+             WRITE(6, '(" *", 2X,  "Build mat        : ", ES16.3," (",F4.1,"%)",1X,ES14.3," (",F4.1,"%)",8X,F4.1 , 10X, " *")') &
                   &timing%clstime4,timing%clstime4/cputtot*100,timing%rlstime4,timing%rlstime4/runttot*100,timing%clstime4/timing%rlstime4/Nthreads
-             WRITE(6, '(" *", 2X,  "LU decomp.       : ", ES16.3," ("F4.1 "%)",1X,ES14.3," ("F4.1 "%)",8X,F4.1 , 10X, " *")') &
+             WRITE(6, '(" *", 2X,  "LU decomp.       : ", ES16.3," (",F4.1,"%)",1X,ES14.3," (",F4.1,"%)",8X,F4.1 , 10X, " *")') &
                   &timing%clstime5,timing%clstime5/cputtot*100,timing%rlstime5,timing%rlstime5/runttot*100,timing%clstime5/timing%rlstime5/Nthreads
-             WRITE(6, '(" *", 2X,  "Solve            : ", ES16.3," ("F4.1 "%)",1X,ES14.3," ("F4.1 "%)",8X,F4.1 , 10X, " *")') &
+             WRITE(6, '(" *", 2X,  "Solve            : ", ES16.3," (",F4.1,"%)",1X,ES14.3," (",F4.1,"%)",8X,F4.1 , 10X, " *")') &
                   &timing%clstime6,timing%clstime6/cputtot*100,timing%rlstime6,timing%rlstime6/runttot*100,timing%clstime6/timing%rlstime6/Nthreads
-             WRITE(6, '(" *", 2X,  "Total time      : ", ES16.3," ("F5.1 "%)",1X,ES13.3," ("F5.1 "%)",7X,F5.1 , 10X, " *")') &
+             WRITE(6, '(" *", 2X,  "Total time      : ", ES16.3," (",F5.1,"%)",1X,ES13.3," (",F5.1,"%)",7X,F5.1 , 10X, " *")') &
                   &cputtot,cputtot/cputtot*100,runttot,runttot/runttot*100,cputtot/runttot/Nthreads
           ELSEIF (lssolver%sollib .EQ. 2) THEN
-             WRITE(6, '(" *", 2X,  "Init. mat        : ", ES16.3," ("F4.1 "%)",1X,ES14.3," ("F4.1 "%)",8X,  F4.1 , 10X, " *")') &
+             WRITE(6, '(" *", 2X,  "Init. mat        : ", ES16.3," (",F4.1,"%)",1X,ES14.3," (",F4.1,"%)",8X,  F4.1 , 10X, " *")') &
                   &timing%clstime1,timing%clstime1/cputtot*100,timing%rlstime1,timing%rlstime1/runttot*100,timing%clstime1/timing%rlstime1/Nthreads
-             WRITE(6, '(" *", 2X,  "Build mat        : ", ES16.3," ("F4.1 "%)",1X,ES14.3," ("F4.1 "%)",8X,F4.1 , 10X, " *")') &
+             WRITE(6, '(" *", 2X,  "Build mat        : ", ES16.3," (",F4.1,"%)",1X,ES14.3," (",F4.1,"%)",8X,F4.1 , 10X, " *")') &
                   &timing%clstime2,timing%clstime2/cputtot*100,timing%rlstime2,timing%rlstime2/runttot*100,timing%clstime2/timing%rlstime2/Nthreads
-             WRITE(6, '(" *", 2X,  "Build prec       : ", ES16.3," ("F4.1 "%)",1X,ES14.3," ("F4.1 "%)",8X,F4.1 , 10X, " *")') &
+             WRITE(6, '(" *", 2X,  "Build prec       : ", ES16.3," (",F4.1,"%)",1X,ES14.3," (",F4.1,"%)",8X,F4.1 , 10X, " *")') &
                   &timing%clstime3,timing%clstime3/cputtot*100,timing%rlstime3,timing%rlstime3/runttot*100,timing%clstime3/timing%rlstime3/Nthreads
-             WRITE(6, '(" *", 2X,  "Fill vec         : ", ES16.3," ("F4.1 "%)",1X,ES14.3," ("F4.1 "%)",8X,F4.1 , 10X, " *")') &
+             WRITE(6, '(" *", 2X,  "Fill vec         : ", ES16.3," (",F4.1,"%)",1X,ES14.3," (",F4.1,"%)",8X,F4.1 , 10X, " *")') &
                   &timing%clstime4,timing%clstime4/cputtot*100,timing%rlstime4,timing%rlstime4/runttot*100,timing%clstime4/timing%rlstime4/Nthreads
-             WRITE(6, '(" *", 2X,  "Solve            : ", ES16.3," ("F4.1 "%)",1X,ES14.3," ("F4.1 "%)",8X,F4.1 , 10X, " *")') &
+             WRITE(6, '(" *", 2X,  "Solve            : ", ES16.3," (",F4.1,"%)",1X,ES14.3," (",F4.1,"%)",8X,F4.1 , 10X, " *")') &
                   &timing%clstime5,timing%clstime5/cputtot*100,timing%rlstime5,timing%rlstime5/runttot*100,timing%clstime5/timing%rlstime5/Nthreads
-             WRITE(6, '(" *", 2X,  "Total time       : ", ES16.3," ("F5.1 "%)",1X,ES13.3," ("F5.1 "%)",6X,F5.1 , 10X, " *")') &
+             WRITE(6, '(" *", 2X,  "Total time       : ", ES16.3," (",F5.1,"%)",1X,ES13.3," (",F5.1,"%)",6X,F5.1 , 10X, " *")') &
                   &cputtot,cputtot/cputtot*100,runttot,runttot/runttot*100,cputtot/runttot/Nthreads
           ELSEIF (lssolver%sollib .EQ. 3) THEN
-             WRITE(6, '(" *", 2X,  "Init. mat        : ", ES16.3," ("F4.1 "%)",1X,ES14.3," ("F4.1 "%)",8X,  F4.1 , 10X, " *")') &
+             WRITE(6, '(" *", 2X,  "Init. mat        : ", ES16.3," (",F4.1,"%)",1X,ES14.3," (",F4.1,"%)",8X,  F4.1 , 10X, " *")') &
                   &timing%clstime1,timing%clstime1/cputtot*100,timing%rlstime1,timing%rlstime1/runttot*100,timing%clstime1/timing%rlstime1/Nthreads
-             WRITE(6, '(" *", 2X,  "Build mat        : ", ES16.3," ("F4.1 "%)",1X,ES14.3," ("F4.1 "%)",8X,F4.1 , 10X, " *")') &
+             WRITE(6, '(" *", 2X,  "Build mat        : ", ES16.3," (",F4.1,"%)",1X,ES14.3," (",F4.1,"%)",8X,F4.1 , 10X, " *")') &
                   &timing%clstime2,timing%clstime2/cputtot*100,timing%rlstime2,timing%rlstime2/runttot*100,timing%clstime2/timing%rlstime2/Nthreads
-             WRITE(6, '(" *", 2X,  "Fill vec         : ", ES16.3," ("F4.1 "%)",1X,ES14.3," ("F4.1 "%)",8X,F4.1 , 10X, " *")') &
+             WRITE(6, '(" *", 2X,  "Fill vec         : ", ES16.3," (",F4.1,"%)",1X,ES14.3," (",F4.1,"%)",8X,F4.1 , 10X, " *")') &
                   &timing%clstime3,timing%clstime3/cputtot*100,timing%rlstime3,timing%rlstime3/runttot*100,timing%clstime3/timing%rlstime3/Nthreads
-             WRITE(6, '(" *", 2X,  "Solve            : ", ES16.3," ("F4.1 "%)",1X,ES14.3," ("F4.1 "%)",8X,F4.1 , 10X, " *")') &
+             WRITE(6, '(" *", 2X,  "Solve            : ", ES16.3," (",F4.1,"%)",1X,ES14.3," (",F4.1,"%)",8X,F4.1 , 10X, " *")') &
                   &timing%clstime4,timing%clstime4/cputtot*100,timing%rlstime4,timing%rlstime4/runttot*100,timing%clstime4/timing%rlstime4/Nthreads
-             WRITE(6, '(" *", 2X,  "Total time       : ", ES16.3," ("F5.1 "%)",1X,ES13.3," ("F5.1 "%)",6X,F5.1 , 10X, " *")') &
+             WRITE(6, '(" *", 2X,  "Total time       : ", ES16.3," (",F5.1,"%)",1X,ES13.3," (",F5.1,"%)",6X,F5.1 , 10X, " *")') &
                   &cputtot,cputtot/cputtot*100,runttot,runttot/runttot*100,cputtot/runttot/Nthreads
           ENDIF
           WRITE (6, '(" *", 90("*"), "**")')
