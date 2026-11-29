@@ -441,6 +441,8 @@ MODULE types
      ! condition (only works if steady=.false.)
      REAL*8  :: diffred ! Reduction factor of the diffusion for psdtime simulation
      REAL*8  :: diffmin ! Minimum value of the diffusion for a psdtime simulation
+     REAL*8  :: diff_levels(200) ! Optional psdtime ramp: decreasing diffusions (input m^2/s); 0 = unused
+     INTEGER :: n_diff_levels    ! Number of diff_levels given (0: constant reduction by diffred)
      INTEGER :: shockcp ! Shock capturing option
      INTEGER :: limrho  ! Add a source for limiting the min value of rho
      INTEGER :: difcor  ! Add diffusion in corners

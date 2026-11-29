@@ -37,6 +37,8 @@ SUBROUTINE READ_input()
   INTEGER               :: bcflags(1:10), ntor, ptor, npartor,bohmtypebc
   REAL*8                :: dt0, R0, diff_n, diff_u, tau(1:7), tNr, tTM, div, Tbg, neutralp_lambda
   REAL*8                :: tfi, a, bohmth,bohm_energy_thresh, q, diffred, diffmin
+  REAL*8                :: diff_levels(200)
+  INTEGER               :: i_lev
   REAL*8, PARAMETER     :: time_input_unset = -HUGE(1.d0)
   REAL*8                :: t_start, t_final
   CHARACTER(LEN=16)     :: time_mode, time_units
@@ -119,7 +121,7 @@ SUBROUTINE READ_input()
 
   ! Defining the variables to READ from the file
   NAMELIST /SWITCH_LST/ steady,read_gmsh, readMeshFromSol, set_2d_order, order_2d, gmsh2h5, axisym,external_heating, impurity_radiation, init, driftdia, driftexb, testcase, OhmicSrc, ME,diff_reverse_Ip, target_variable, RMP, Ripple, psdtime, diffred, diffmin, &
-       & shockcp, limrho, difcor, thresh, filter, decoup, ckeramp, saveNR, saveTau, transport_1d, fixdPotLim, dirivortcore,dirivortlim, convvort,pertini,&
+       & diff_levels, shockcp, limrho, difcor, thresh, filter, decoup, ckeramp, saveNR, saveTau, transport_1d, fixdPotLim, dirivortcore,dirivortlim, convvort,pertini,&
        & logrho,bxgradb,flux_limiter,import_diffusion_1D,neutral_perpendicular_diffusion,&
        & neutral_wall_sources_in_elements,neutral_flux_limiter_save_2d
   NAMELIST /INPUT_LST/ field_path, field_dimensions,field_from_grid,compute_from_flux,divide_by_2pi, jtor_path, jtor_dimensions,external_heating_path,external_heating_from_grid, save_folder,puff_path,puff_dimension,target_density_path,target_density_dimension,target_density_xpr_path,target_density_xpr_dimension,zeff_path,zeff_dimension, diffusion_1D_path, transport_model_path, impurity_model_path
@@ -202,6 +204,7 @@ SUBROUTINE READ_input()
   neutral_wall_sources_in_elements = .FALSE.
   neutral_flux_limiter_mode = 'off'
   neutral_flux_limiter_save_2d = .FALSE.
+  diff_levels = 0.d0
   neutral_flux_limiter_tn_source = 'ti'
   neutral_flux_limiter_tn_eV = 0.d0
   neutral_flux_limiter_eps = 0.d0
@@ -433,6 +436,15 @@ SUBROUTINE READ_input()
   switch%psdtime          = psdtime
   switch%diffred          = diffred
   switch%diffmin          = diffmin
+  switch%diff_levels      = diff_levels
+  switch%n_diff_levels    = COUNT(diff_levels > 0.d0)
+  IF (switch%n_diff_levels > 0) THEN
+     IF (ANY(diff_levels(switch%n_diff_levels+1:) > 0.d0) .OR. &
+         ANY(diff_levels(2:switch%n_diff_levels) >= diff_levels(1:switch%n_diff_levels-1))) THEN
+        WRITE (6, *) "Error: SWITCH_LST diff_levels must be positive and strictly decreasing, with no gap"
+        STOP 1
+     END IF
+  END IF
   switch%shockcp          = shockcp
   switch%limrho           = limrho
   switch%difcor           = difcor
@@ -799,6 +811,12 @@ SUBROUTINE READ_input()
      PRINT *, '                                                                      '
      PRINT *, '----------------------------------------------------------------------'
      PRINT *, '  Simulation type: ', ADJUSTL(TRIM(msg))
+     IF (switch%psdtime .AND. switch%n_diff_levels > 0) THEN
+        PRINT *, '  Diffusion ramp levels (m^2/s), ', switch%n_diff_levels, ' values:'
+        WRITE (6, '(4X, 8ES11.3)') (diff_levels(i_lev), i_lev = 1, switch%n_diff_levels)
+     ELSEIF (switch%psdtime) THEN
+        PRINT *, '  Diffusion ramp: constant factor diffred = ', diffred
+     END IF
      PRINT *, '----------------------------------------------------------------------'
      PRINT *, 'Parameter file loaded:'
      PRINT *, '        ***************** Geometry ****************************'
