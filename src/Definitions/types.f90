@@ -444,6 +444,8 @@ MODULE types
      REAL*8  :: diff_levels(200) ! Optional psdtime ramp: decreasing diffusions (input m^2/s); 0 = unused
      INTEGER :: n_diff_levels    ! Number of diff_levels given (0: constant reduction by diffred)
      LOGICAL :: adapt_before_reduce ! psdtime + time adaptivity: adapt and re-converge at the same D before each reduction
+     LOGICAL :: ramp_retry       ! psdtime: on a failed D level, go back to the last converged D and retry a smaller step
+     INTEGER :: ramp_max_retries ! psdtime: maximum number of retries (step halvings in log D) per D level
      INTEGER :: shockcp ! Shock capturing option
      INTEGER :: limrho  ! Add a source for limiting the min value of rho
      INTEGER :: difcor  ! Add diffusion in corners
@@ -559,6 +561,8 @@ MODULE types
      REAL*8      :: dt_max = 0.d0 ! zero means no configured upper bound
      REAL*8      :: dt_growth_factor = 1.2d0
      INTEGER     :: dt_growth_easy_steps = 2
+     REAL*8      :: ramp_dt_start = 0.d0  ! psdtime: dt at the start of each D level (0: always dt0)
+     REAL*8      :: ramp_dt_growth = 4.d0 ! psdtime: dt growth factor per easy step, up to dt0
      TYPE(Time_growth_history_type) :: growth
      REAL*8, ALLOCATABLE :: pending_times(:) ! prescribed endpoints, last entry first
      INTEGER     :: it   ! the number of the current time step

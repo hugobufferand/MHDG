@@ -194,6 +194,14 @@ PROGRAM MHDG
   DO ! ************ TIME LOOP *********************
      CALL advance_time_step(newton_result,time_finished)
      IF (time_finished) EXIT
+     ! psdtime + ramp_retry: a failed D level goes back to the last converged D, smaller step
+     IF (newton_result%status%outcome /= solve_success) THEN
+        IF (ramp_retry_step(newton_result%status%message)) THEN
+           level_adapted = .FALSE.
+           it = it + 1
+           CYCLE
+        END IF
+     END IF
      CALL handle_newton_result(newton_result)
 
      !  ! Apply threshold
@@ -204,6 +212,14 @@ PROGRAM MHDG
      errlstime = computeResidual(sol%u, sol%u0(:, 1), time%dt)
      sol%tres(sol%Nt) = errlstime
      sol%time(sol%Nt) = time%t
+
+     IF (switch%psdtime .AND. ramp_residual_failed(errlstime)) THEN
+        IF (ramp_retry_step('time residual diverged or not finite')) THEN
+           level_adapted = .FALSE.
+           it = it + 1
+           CYCLE
+        END IF
+     END IF
 
      ! Display results
      IF (MOD(time%it, utils%freqdisp) .EQ. 0) THEN
@@ -266,7 +282,8 @@ PROGRAM MHDG
                     EXIT
                  END IF
 
-                 ! reduce diffusion
+                 ! reduce diffusion (ramp_retry: keep this converged state to come back to)
+                 CALL ramp_capture()
                  CALL reduce_diffusion()
 
                  ! update sol%u0
@@ -308,6 +325,8 @@ PROGRAM MHDG
 
            ! update u0
            CALL update_solution()
+           ! TIME_LST ramp_dt_start: dt grows back to dt0 after easy steps
+           CALL ramp_grow_dt(newton_result%iterations)
 
            ! call the adaptive procedure if time refinement is on
            IF((adapt%adaptivity) .AND. (adapt%time_adapt) .AND. (MOD(it,adapt%freq_t_adapt) .EQ. 0)) THEN

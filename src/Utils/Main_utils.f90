@@ -110,6 +110,12 @@ MODULE Main_utils
 #endif
   TYPE(Reference_element_type) :: refElPol_prec
   TYPE(newton_predictor_t), PRIVATE :: predictor_history
+  ! psdtime ramp control (SWITCH_LST ramp_retry, TIME_LST ramp_dt_start)
+  TYPE(accepted_step_state_t), PRIVATE :: ramp_accepted   ! last converged state, before its reduction
+  LOGICAL, PRIVATE :: ramp_accepted_valid = .FALSE.
+  REAL*8, PRIVATE  :: ramp_last_factor = 1.d0            ! D factor applied since ramp_accepted
+  REAL*8, PRIVATE  :: ramp_factor_limit = 0.d0           ! smallest allowed factor after a retry (0: none)
+  INTEGER, PRIVATE :: ramp_retries = 0                   ! retries of the current D level
 
 
 CONTAINS
@@ -1988,7 +1994,10 @@ ENDSUBROUTINE update_delta_te
           END IF
        END DO
     END IF
+    ! ramp_retry: after a failed step, no reduction stronger than the one that worked
+    IF (ramp_factor_limit > 0.d0 .AND. factor < ramp_factor_limit) factor = ramp_factor_limit
     IF (switch%diffmin > 0.d0 .AND. phys%diff_n*factor < switch%diffmin) factor = switch%diffmin/phys%diff_n
+    ramp_last_factor = factor
     IF (MPIvar%glob_id .EQ. 0) THEN
        WRITE (6, *) "************************************************"
        WRITE (6, *) "Reducing diffusion: ", phys%diff_n*factor*simpar%refval_diffusion
@@ -1998,6 +2007,13 @@ ENDSUBROUTINE update_delta_te
 #endif
        WRITE (6, *) "************************************************"
     END IF
+    CALL scale_diffusion(factor)
+    CALL ramp_start_level_dt()
+  ENDSUBROUTINE reduce_diffusion
+
+  SUBROUTINE scale_diffusion(factor)
+    ! Multiply all the perpendicular diffusions by factor (their ratios are kept)
+    REAL*8, INTENT(IN) :: factor
     phys%diff_n = phys%diff_n*factor
     phys%diff_u = phys%diff_u*factor
 #ifdef TEMPERATURE
@@ -2012,7 +2028,82 @@ ENDSUBROUTINE update_delta_te
     phys%diff_k_min = phys%diff_k_min*factor
     phys%diff_k_max = phys%diff_k_max!*factor
 #endif
-  ENDSUBROUTINE reduce_diffusion
+  ENDSUBROUTINE scale_diffusion
+
+  SUBROUTINE ramp_start_level_dt()
+    ! TIME_LST ramp_dt_start: a new D level (or a new mesh at the same D) starts with a
+    ! small time step, which damps Newton right after the perturbation; it grows back to dt0.
+    ! (a variable dt is only consistent with the first-order scheme, tis = 1)
+    IF (.NOT. switch%psdtime .OR. time%ramp_dt_start <= 0.d0 .OR. time%tis /= 1) RETURN
+    time%dt = MIN(time%ramp_dt_start, time%dt0)
+    IF (MPIvar%glob_id .EQ. 0) WRITE (6, *) "Ramp time step reset to dt = ", time%dt
+  ENDSUBROUTINE ramp_start_level_dt
+
+  SUBROUTINE ramp_grow_dt(iterations)
+    ! Grow dt after a step of the current D level whose Newton solve was easy
+    INTEGER, INTENT(IN) :: iterations
+    IF (.NOT. switch%psdtime .OR. time%ramp_dt_start <= 0.d0 .OR. time%tis /= 1) RETURN
+    IF (time%dt >= time%dt0 .OR. iterations > MAX(1, numer%nrp/2)) RETURN
+    time%dt = MIN(time%dt*time%ramp_dt_growth, time%dt0)
+    IF (MPIvar%glob_id .EQ. 0) WRITE (6, *) "Ramp time step increased to dt = ", time%dt
+  ENDSUBROUTINE ramp_grow_dt
+
+  SUBROUTINE ramp_capture()
+    ! SWITCH_LST ramp_retry: keep the converged state of the current D before reducing it.
+    ! A level converged without retry relaxes the step limit (x1.5 in log D).
+    IF (.NOT. (switch%psdtime .AND. switch%ramp_retry)) RETURN
+    IF (ramp_retries == 0 .AND. ramp_factor_limit > 0.d0) THEN
+       ramp_factor_limit = ramp_factor_limit**1.5d0
+       IF (ramp_factor_limit < 0.1d0) ramp_factor_limit = 0.d0
+    END IF
+    ramp_retries = 0
+    CALL ramp_accepted%capture()
+    IF (adapt%adaptivity) CALL ramp_accepted%capture_mesh()
+    ramp_accepted_valid = .TRUE.
+  ENDSUBROUTINE ramp_capture
+
+  LOGICAL FUNCTION ramp_residual_failed(errlstime_now)
+    ! Diverged or non-finite time residual
+    REAL*8, INTENT(IN) :: errlstime_now
+    ramp_residual_failed = .NOT. ieee_is_finite(errlstime_now) .OR. errlstime_now > numer%div
+  END FUNCTION ramp_residual_failed
+
+  LOGICAL FUNCTION ramp_retry_step(reason)
+    ! Go back to the last converged D (solution, mesh, clock) and retry with half the
+    ! reduction in log D. Returns .FALSE. when no retry is possible (caller stops as before).
+    CHARACTER(LEN=*), INTENT(IN) :: reason
+    REAL*8 :: new_factor, D_ok
+    ramp_retry_step = .FALSE.
+    IF (.NOT. (switch%psdtime .AND. switch%ramp_retry .AND. ramp_accepted_valid)) RETURN
+    IF (ramp_retries >= switch%ramp_max_retries .OR. ramp_last_factor > 0.999d0) THEN
+       IF (MPIvar%glob_id .EQ. 0) WRITE (6, *) "D STEP FAILED, no retry left: ", TRIM(reason)
+       RETURN
+    END IF
+    ramp_retries = ramp_retries + 1
+    new_factor = SQRT(ramp_last_factor)
+    D_ok = phys%diff_n/ramp_last_factor
+    IF (MPIvar%glob_id .EQ. 0) THEN
+       WRITE (6, '(/,A)') '***************************************************************'
+       WRITE (6, '(A,I0,A,I0,2A)') 'D STEP REJECTED (', ramp_retries, '/', switch%ramp_max_retries, '): ', TRIM(reason)
+       WRITE (6, '(A,ES12.4,A,ES12.4,A)') '  Failed:  D = ', D_ok*simpar%refval_diffusion, ' -> ', &
+            phys%diff_n*simpar%refval_diffusion, ' m^2/s'
+       WRITE (6, '(A,ES12.4,A,ES12.4,A)') '  Retry:   D = ', D_ok*simpar%refval_diffusion, ' -> ', &
+            D_ok*new_factor*simpar%refval_diffusion, ' m^2/s'
+       WRITE (6, '(A,/)') '***************************************************************'
+    END IF
+    CALL rollback_time_step(ramp_accepted)
+    CALL scale_diffusion(new_factor/ramp_last_factor)
+    ramp_last_factor = new_factor
+    ramp_factor_limit = new_factor
+    ! same sequence as after a reduction in the time loop
+    CALL update_solution()
+    time%it = 0
+    CALL update_uconv_qconv(sol%u, sol%q)
+    CALL free_mesh_loc(Mesh_prec)
+    CALL deep_copy_mesh_struct(Mesh, Mesh_prec)
+    CALL ramp_start_level_dt()
+    ramp_retry_step = .TRUE.
+  END FUNCTION ramp_retry_step
 
   SUBROUTINE print_timing_infos()
     ! Code timing

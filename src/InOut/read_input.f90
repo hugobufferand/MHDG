@@ -38,7 +38,9 @@ SUBROUTINE READ_input()
   REAL*8                :: dt0, R0, diff_n, diff_u, tau(1:7), tNr, tTM, div, Tbg, neutralp_lambda
   REAL*8                :: tfi, a, bohmth,bohm_energy_thresh, q, diffred, diffmin
   REAL*8                :: diff_levels(200)
-  LOGICAL               :: adapt_before_reduce
+  LOGICAL               :: adapt_before_reduce, ramp_retry
+  INTEGER               :: ramp_max_retries
+  REAL*8                :: ramp_dt_start, ramp_dt_growth
   INTEGER               :: i_lev
   REAL*8, PARAMETER     :: time_input_unset = -HUGE(1.d0)
   REAL*8                :: t_start, t_final
@@ -122,7 +124,7 @@ SUBROUTINE READ_input()
 
   ! Defining the variables to READ from the file
   NAMELIST /SWITCH_LST/ steady,read_gmsh, readMeshFromSol, set_2d_order, order_2d, gmsh2h5, axisym,external_heating, impurity_radiation, init, driftdia, driftexb, testcase, OhmicSrc, ME,diff_reverse_Ip, target_variable, RMP, Ripple, psdtime, diffred, diffmin, &
-       & diff_levels, adapt_before_reduce, shockcp, limrho, difcor, thresh, filter, decoup, ckeramp, saveNR, saveTau, transport_1d, fixdPotLim, dirivortcore,dirivortlim, convvort,pertini,&
+       & diff_levels, adapt_before_reduce, ramp_retry, ramp_max_retries, shockcp, limrho, difcor, thresh, filter, decoup, ckeramp, saveNR, saveTau, transport_1d, fixdPotLim, dirivortcore,dirivortlim, convvort,pertini,&
        & logrho,bxgradb,flux_limiter,import_diffusion_1D,neutral_perpendicular_diffusion,&
        & neutral_wall_sources_in_elements,neutral_flux_limiter_save_2d
   NAMELIST /INPUT_LST/ field_path, field_dimensions,field_from_grid,compute_from_flux,divide_by_2pi, jtor_path, jtor_dimensions,external_heating_path,external_heating_from_grid, save_folder,puff_path,puff_dimension,target_density_path,target_density_dimension,target_density_xpr_path,target_density_xpr_dimension,zeff_path,zeff_dimension, diffusion_1D_path, transport_model_path, impurity_model_path
@@ -132,7 +134,7 @@ SUBROUTINE READ_input()
   NAMELIST /MAGN_LST/ amp_rmp,nbCoils_rmp,torElongCoils_rmp,parite,nbRow,amp_ripple,nbCoils_ripple,triang,ellip ! RMP and Ripple
   NAMELIST /TIME_LST/ dt0, nts, tfi, tsw, tis, time_mode, time_units, t_start, t_final, &
        dt_reduce_on_failure, dt_grow_on_easy, dt_min, dt_max, dt_growth_factor, &
-       dt_growth_easy_steps, newton_predictor, newton_predictor_rate_limit
+       dt_growth_easy_steps, newton_predictor, newton_predictor_rate_limit, ramp_dt_start, ramp_dt_growth
 #ifndef KEQUATION
   NAMELIST /PHYS_LST/ diff_n, diff_u, diff_e, diff_ee, diff_vort, diff_nn,diff_nn_min,neutralp_ti_supp_eV,I_0, heating_power, heating_dr,heating_dz,heating_sigmar,heating_sigmaz,heating_equation,&
   & Re, Re_pump, Re_n, Re_n_pump, apply_trim, puff,feedback_propotional_gain,feedback_integral_gain,feedback_derivative_gain,&
@@ -207,6 +209,8 @@ SUBROUTINE READ_input()
   neutral_flux_limiter_save_2d = .FALSE.
   diff_levels = 0.d0
   adapt_before_reduce = .FALSE.
+  ramp_retry = .FALSE.
+  ramp_max_retries = 5
   neutral_flux_limiter_tn_source = 'ti'
   neutral_flux_limiter_tn_eV = 0.d0
   neutral_flux_limiter_eps = 0.d0
@@ -233,6 +237,8 @@ SUBROUTINE READ_input()
   dt_max = 0.d0
   dt_growth_factor = 1.2d0
   dt_growth_easy_steps = 2
+  ramp_dt_start = 0.d0
+  ramp_dt_growth = 4.d0
 
   ! Reading the file
   uinput = 100
@@ -441,6 +447,12 @@ SUBROUTINE READ_input()
   switch%diff_levels      = diff_levels
   switch%n_diff_levels    = COUNT(diff_levels > 0.d0)
   switch%adapt_before_reduce = adapt_before_reduce
+  switch%ramp_retry       = ramp_retry
+  switch%ramp_max_retries = ramp_max_retries
+  IF (ramp_max_retries < 0) THEN
+     WRITE (6, *) "Error: SWITCH_LST ramp_max_retries must be >= 0"
+     STOP 1
+  END IF
   IF (switch%n_diff_levels > 0) THEN
      IF (ANY(diff_levels(switch%n_diff_levels+1:) > 0.d0) .OR. &
          ANY(diff_levels(2:switch%n_diff_levels) >= diff_levels(1:switch%n_diff_levels-1))) THEN
@@ -590,6 +602,12 @@ SUBROUTINE READ_input()
   time%dt_max             = dt_max
   time%dt_growth_factor   = dt_growth_factor
   time%dt_growth_easy_steps = dt_growth_easy_steps
+  time%ramp_dt_start      = ramp_dt_start
+  time%ramp_dt_growth     = ramp_dt_growth
+  IF (ramp_dt_start < 0.d0 .OR. ramp_dt_growth <= 1.d0) THEN
+     WRITE (6, *) "Error: TIME_LST ramp_dt_start must be >= 0 and ramp_dt_growth > 1"
+     STOP 1
+  END IF
   time%growth            = Time_growth_history_type()
   IF (ALLOCATED(time%pending_times)) DEALLOCATE(time%pending_times)
   time%tsw                = tsw
@@ -822,6 +840,14 @@ SUBROUTINE READ_input()
      END IF
      IF (switch%psdtime .AND. adapt_before_reduce) THEN
         PRINT *, '  Diffusion ramp: mesh adapted and re-converged at each D before reducing it'
+     END IF
+     IF (switch%psdtime .AND. ramp_retry) THEN
+        PRINT *, '  Diffusion ramp: failed D steps retried with half the step in log D, up to ', ramp_max_retries, ' times'
+     END IF
+     IF (switch%psdtime .AND. ramp_dt_start > 0.d0 .AND. tis == 1) THEN
+        PRINT *, '  Diffusion ramp: dt starts at ', ramp_dt_start, ' at each D level, x', ramp_dt_growth, ' per easy step, up to dt0'
+     ELSEIF (switch%psdtime .AND. ramp_dt_start > 0.d0) THEN
+        PRINT *, '  WARNING: ramp_dt_start ignored (needs the first-order time scheme, tis = 1)'
      END IF
      PRINT *, '----------------------------------------------------------------------'
      PRINT *, 'Parameter file loaded:'
