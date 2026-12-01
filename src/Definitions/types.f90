@@ -570,6 +570,12 @@ MODULE types
      INTEGER     :: dt_growth_easy_steps = 2
      REAL*8      :: ramp_dt_start = 0.d0  ! psdtime: dt at the start of each D level (0: always dt0)
      REAL*8      :: ramp_dt_growth = 4.d0 ! psdtime: dt growth factor per easy step, up to dt0
+     ! dt ramp of a plain (legacy) time run, e.g. the initialisation: dt levels
+     ! dt_ramp_start, x dt_ramp_factor, ..., dt0, dt_ramp_steps time steps each
+     REAL*8      :: dt_ramp_start = 0.d0  ! first dt (0: no dt ramp)
+     REAL*8      :: dt_ramp_factor = 10.d0 ! dt x factor per level (> 1)
+     INTEGER     :: dt_ramp_steps = 20    ! time steps per dt level
+     INTEGER     :: dt_ramp_max_retries = 5 ! failed steps retried per level (half the increase in log dt)
      TYPE(Time_growth_history_type) :: growth
      REAL*8, ALLOCATABLE :: pending_times(:) ! prescribed endpoints, last entry first
      INTEGER     :: it   ! the number of the current time step

@@ -45,6 +45,8 @@ SUBROUTINE READ_input()
   CHARACTER(LEN=16)     :: impurity_ramp_mode
   REAL*8                :: impurity_ramp_step, impurity_ramp_growth, impurity_ramp_step_max
   REAL*8                :: ramp_dt_start, ramp_dt_growth
+  REAL*8                :: dt_ramp_start, dt_ramp_factor
+  INTEGER               :: dt_ramp_steps, dt_ramp_max_retries
   INTEGER               :: i_lev
   REAL*8, PARAMETER     :: time_input_unset = -HUGE(1.d0)
   REAL*8                :: t_start, t_final
@@ -139,7 +141,8 @@ SUBROUTINE READ_input()
   NAMELIST /MAGN_LST/ amp_rmp,nbCoils_rmp,torElongCoils_rmp,parite,nbRow,amp_ripple,nbCoils_ripple,triang,ellip ! RMP and Ripple
   NAMELIST /TIME_LST/ dt0, nts, tfi, tsw, tis, time_mode, time_units, t_start, t_final, &
        dt_reduce_on_failure, dt_grow_on_easy, dt_min, dt_max, dt_growth_factor, &
-       dt_growth_easy_steps, newton_predictor, newton_predictor_rate_limit, ramp_dt_start, ramp_dt_growth
+       dt_growth_easy_steps, newton_predictor, newton_predictor_rate_limit, ramp_dt_start, ramp_dt_growth, &
+       dt_ramp_start, dt_ramp_factor, dt_ramp_steps, dt_ramp_max_retries
 #ifndef KEQUATION
   NAMELIST /PHYS_LST/ diff_n, diff_u, diff_e, diff_ee, diff_vort, diff_nn,diff_nn_min,neutralp_ti_supp_eV,I_0, heating_power, heating_dr,heating_dz,heating_sigmar,heating_sigmaz,heating_equation,&
   & Re, Re_pump, Re_n, Re_n_pump, apply_trim, puff,feedback_propotional_gain,feedback_integral_gain,feedback_derivative_gain,&
@@ -250,6 +253,10 @@ SUBROUTINE READ_input()
   dt_growth_factor = 1.2d0
   dt_growth_easy_steps = 2
   ramp_dt_start = 0.d0
+  dt_ramp_start = 0.d0
+  dt_ramp_factor = 10.d0
+  dt_ramp_steps = 20
+  dt_ramp_max_retries = 5
   ramp_dt_growth = 4.d0
 
   ! Reading the file
@@ -660,6 +667,26 @@ SUBROUTINE READ_input()
      WRITE (6, *) "Error: TIME_LST ramp_dt_start must be >= 0 and ramp_dt_growth > 1"
      STOP 1
   END IF
+  time%dt_ramp_start       = dt_ramp_start
+  time%dt_ramp_factor      = dt_ramp_factor
+  time%dt_ramp_steps       = dt_ramp_steps
+  time%dt_ramp_max_retries = dt_ramp_max_retries
+  IF (dt_ramp_start < 0.d0) THEN
+     WRITE (6, *) "Error: TIME_LST dt_ramp_start must be >= 0 (0: no dt ramp)"
+     STOP 1
+  END IF
+  IF (dt_ramp_start > 0.d0) THEN
+     IF (psdtime .OR. steady .OR. time_mode /= 'legacy' .OR. tis /= 1) THEN
+        WRITE (6, *) "Error: TIME_LST dt_ramp_start needs a plain time run: psdtime = .false., ", &
+             "steady = .false., no time_mode, tis = 1"
+        STOP 1
+     END IF
+     IF (dt_ramp_start > dt0 .OR. dt_ramp_factor <= 1.d0 .OR. dt_ramp_steps < 1 .OR. dt_ramp_max_retries < 0) THEN
+        WRITE (6, *) "Error: TIME_LST dt ramp: dt_ramp_start must be <= dt0 (the last dt), ", &
+             "dt_ramp_factor > 1, dt_ramp_steps >= 1 and dt_ramp_max_retries >= 0"
+        STOP 1
+     END IF
+  END IF
   time%growth            = Time_growth_history_type()
   IF (ALLOCATED(time%pending_times)) DEALLOCATE(time%pending_times)
   time%tsw                = tsw
@@ -903,6 +930,11 @@ SUBROUTINE READ_input()
      ELSEIF (switch%impurity_ramp) THEN
         PRINT *, '  Impurity ramp at D = diffmin: concentrations from ', impurity_ramp_start, &
              ' of the target, x', impurity_ramp_factor, ' per converged level'
+     END IF
+     IF (dt_ramp_start > 0.d0) THEN
+        PRINT *, '  dt ramp: dt from ', dt_ramp_start, ' to dt0 = ', dt0, ', x', dt_ramp_factor, ' every ', &
+             dt_ramp_steps, ' time steps; a failed step is retried with half the increase (log dt), up to ', &
+             dt_ramp_max_retries, ' times per level'
      END IF
      IF (switch%psdtime .AND. ramp_dt_start > 0.d0 .AND. tis == 1) THEN
         PRINT *, '  Diffusion ramp: dt starts at ', ramp_dt_start, ' at each D level, x', ramp_dt_growth, ' per easy step, up to dt0'

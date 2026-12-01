@@ -142,6 +142,17 @@ directory unless absolute paths are supplied:
     to the target, if that stays within the max step. `ramp_retry`, `ramp_dt_start` and
   `adapt_before_reduce` apply to these steps as to the D steps. All species
   are scaled together. The balance summary prints the radiated power.
+- dt ramp (`TIME_LST`, plain time runs such as an initialisation: `psdtime` and
+  `steady` false, no `time_mode`, `tis = 1`): with `dt_ramp_start > 0` the run
+  starts at dt = `dt_ramp_start`. After `dt_ramp_steps` time steps (default 20)
+  dt is multiplied by `dt_ramp_factor` (default 10), the last level stopping
+  exactly at `dt0`. The run ends with "dt ramp done: dt0 reached" once the `dt0`
+  level has made its steps, or earlier when the time residual reaches `tTM`.
+  `nts` still bounds the total number of steps. A failed step (Newton failure,
+  or a diverged or non-finite time residual) goes back to the state before it.
+  It is retried with half the dt increase of its level (in log dt; at the first
+  level, dt / `dt_ramp_factor`), up to `dt_ramp_max_retries` (default 5) times
+  per level ("DT STEP REJECTED" in the log).
 
 The feedback gains apply to the existing density and impurity controllers. The spelling
 `feedback_propotional_gain` (and its `_xpr` counterpart) matches the reader.

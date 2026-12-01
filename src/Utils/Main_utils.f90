@@ -126,6 +126,11 @@ MODULE Main_utils
   ! impurity_ramp_mode = 'linear': the concentration grows by imp_step (fraction of the
   ! target) per level; the step grows after an easy level and is halved by a retry
   REAL*8, PRIVATE  :: imp_step = 0.d0
+  ! TIME_LST dt_ramp_*: dt ramp of a plain time run (see dt_ramp_after_step)
+  TYPE(accepted_step_state_t), PRIVATE :: dtr_state     ! state before the current time step
+  LOGICAL, PRIVATE :: dtr_valid = .FALSE., dtr_done = .FALSE.
+  REAL*8, PRIVATE  :: dtr_prev = 0.d0                    ! dt of the previous level (0: first level)
+  INTEGER, PRIVATE :: dtr_count = 0, dtr_retries = 0     ! steps done / retries at the current level
   INTEGER, PRIVATE :: imp_levels = 0                     ! impurity levels started
   LOGICAL, PRIVATE :: imp_level_retried = .FALSE.        ! the current level needed a retry
 
@@ -2043,6 +2048,89 @@ ENDSUBROUTINE update_delta_te
     ! The impurity concentrations are still below their target
     impurity_ramp_pending = switch%impurity_ramp .AND. imp_scale < 1.d0 - 1.d-10
   END FUNCTION impurity_ramp_pending
+
+  LOGICAL FUNCTION dt_ramp_active()
+    ! TIME_LST dt_ramp_start > 0 (checked in read_input: plain legacy time run, tis = 1)
+    dt_ramp_active = time%dt_ramp_start > 0.d0 .AND. time%legacy_input .AND. &
+         .NOT. switch%psdtime .AND. .NOT. switch%steady
+  END FUNCTION dt_ramp_active
+
+  SUBROUTINE dt_ramp_init()
+    ! First dt level (called just before the time loop, after any restart)
+    IF (.NOT. dt_ramp_active()) RETURN
+    time%dt = MIN(time%dt_ramp_start, time%dt0)
+    dtr_prev = 0.d0
+    dtr_count = 0
+    dtr_retries = 0
+    dtr_done = .FALSE.
+    IF (MPIvar%glob_id .EQ. 0) WRITE (6, '(A,ES11.3,A,ES11.3,A,I0,A)') ' DT RAMP: dt = ', time%dt, &
+         ' (up to dt0 = ', time%dt0, ', ', time%dt_ramp_steps, ' steps per level)'
+  ENDSUBROUTINE dt_ramp_init
+
+  SUBROUTINE dt_ramp_capture()
+    ! Keep the state before each time step, to come back to it if the step fails
+    IF (.NOT. dt_ramp_active()) RETURN
+    CALL dtr_state%capture()
+    IF (adapt%adaptivity) CALL dtr_state%capture_mesh()
+    dtr_valid = .TRUE.
+  ENDSUBROUTINE dt_ramp_capture
+
+  SUBROUTINE dt_ramp_after_step()
+    ! After an accepted step: next dt level after dt_ramp_steps steps; done once the
+    ! dt0 level has made its steps (dt_ramp_finished)
+    IF (.NOT. dt_ramp_active() .OR. dtr_done) RETURN
+    dtr_count = dtr_count + 1
+    IF (dtr_count < time%dt_ramp_steps) RETURN
+    IF (time%dt >= time%dt0*(1.d0 - 1.d-12)) THEN
+       dtr_done = .TRUE.
+       IF (MPIvar%glob_id .EQ. 0) THEN
+          WRITE (6, *) "**********************************************"
+          WRITE (6, *) "dt ramp done: dt0 reached"
+          WRITE (6, *) "**********************************************"
+       END IF
+       RETURN
+    END IF
+    dtr_prev = time%dt
+    time%dt = MIN(time%dt*time%dt_ramp_factor, time%dt0)
+    dtr_count = 0
+    dtr_retries = 0
+    IF (MPIvar%glob_id .EQ. 0) WRITE (6, '(A,ES11.3,A,ES11.3)') ' DT RAMP: dt increased to ', time%dt, &
+         ' from ', dtr_prev
+  ENDSUBROUTINE dt_ramp_after_step
+
+  LOGICAL FUNCTION dt_ramp_finished()
+    dt_ramp_finished = dt_ramp_active() .AND. dtr_done
+  END FUNCTION dt_ramp_finished
+
+  LOGICAL FUNCTION dt_ramp_retry(reason)
+    ! A failed step of the dt ramp: back to the state before it, with half the dt increase
+    ! of the level (in log dt; at the first level dt / dt_ramp_factor). .FALSE.: no retry left.
+    CHARACTER(LEN=*), INTENT(IN) :: reason
+    REAL*8 :: dt_failed, dt_new
+    dt_ramp_retry = .FALSE.
+    IF (.NOT. (dt_ramp_active() .AND. dtr_valid)) RETURN
+    dt_failed = time%dt
+    IF (dtr_prev > 0.d0) THEN
+       dt_new = SQRT(dtr_prev*dt_failed)
+    ELSE
+       dt_new = dt_failed/time%dt_ramp_factor
+    END IF
+    IF (dtr_retries >= time%dt_ramp_max_retries .OR. dt_new < 1.d-3*time%dt_ramp_start) THEN
+       IF (MPIvar%glob_id .EQ. 0) WRITE (6, *) "DT STEP FAILED, no retry left: ", TRIM(reason)
+       RETURN
+    END IF
+    dtr_retries = dtr_retries + 1
+    IF (MPIvar%glob_id .EQ. 0) THEN
+       WRITE (6, '(/,A)') '***************************************************************'
+       WRITE (6, '(A,I0,A,I0,2A)') 'DT STEP REJECTED (', dtr_retries, '/', time%dt_ramp_max_retries, '): ', TRIM(reason)
+       WRITE (6, '(A,ES12.4,A,ES12.4)') '  dt = ', dt_failed, ' -> ', dt_new
+       WRITE (6, '(A,/)') '***************************************************************'
+    END IF
+    CALL rollback_time_step(dtr_state)
+    time%dt = dt_new                     ! the level goes on with the smaller dt
+    dtr_count = 0
+    dt_ramp_retry = .TRUE.
+  END FUNCTION dt_ramp_retry
 
   LOGICAL FUNCTION impurity_ramp_linear()
     impurity_ramp_linear = TRIM(switch%impurity_ramp_mode) == 'linear'
