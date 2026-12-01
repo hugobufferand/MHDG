@@ -580,12 +580,18 @@ CONTAINS
     CALL free_mat()
   END SUBROUTINE discard_trial_linear_system
 
+  LOGICAL FUNCTION newton_limit_accepted(result)
+    ! Newton stopped at nrp iterations in a run that keeps such a step (with a warning)
+    TYPE(newton_result_t), INTENT(IN) :: result
+    newton_limit_accepted = result%iteration_limit_reached .AND. time%legacy_input .AND. &
+         (switch%steady .OR. switch%psdtime .OR. (nb_args == 1 .AND. .NOT. switch%ME))
+  END FUNCTION newton_limit_accepted
+
   SUBROUTINE handle_newton_result(result)
     TYPE(newton_result_t), INTENT(IN) :: result
 
     IF (result%status%outcome == solve_success) RETURN
-    IF (result%iteration_limit_reached .AND. time%legacy_input .AND. &
-        (switch%steady .OR. switch%psdtime .OR. (nb_args == 1 .AND. .NOT. switch%ME))) THEN
+    IF (newton_limit_accepted(result)) THEN
        IF (MPIvar%glob_id == 0) WRITE(6,*) &
             'Warning: Newton iteration limit reached; retaining finite initialization/steady-state output. Residual: ', errNR
     ELSE
@@ -2068,10 +2074,12 @@ ENDSUBROUTINE update_delta_te
   ENDSUBROUTINE dt_ramp_init
 
   SUBROUTINE dt_ramp_capture()
-    ! Keep the state before each time step, to come back to it if the step fails
+    ! Keep the state before each time step, to come back to it if the step fails.
+    ! Time adaptivity changes the mesh only after an accepted step: the mesh is the same
+    ! when a step fails, so it is kept only with NR adaptivity (a new mesh inside Newton).
     IF (.NOT. dt_ramp_active()) RETURN
     CALL dtr_state%capture()
-    IF (adapt%adaptivity) CALL dtr_state%capture_mesh()
+    IF (adapt%adaptivity .AND. adapt%NR_adapt) CALL dtr_state%capture_mesh()
     dtr_valid = .TRUE.
   ENDSUBROUTINE dt_ramp_capture
 

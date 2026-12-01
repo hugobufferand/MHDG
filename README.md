@@ -148,8 +148,10 @@ directory unless absolute paths are supplied:
   dt is multiplied by `dt_ramp_factor` (default 10), the last level stopping
   exactly at `dt0`. The run ends with "dt ramp done: dt0 reached" once the `dt0`
   level has made its steps, or earlier when the time residual reaches `tTM`.
-  `nts` still bounds the total number of steps. A failed step (Newton failure,
-  or a diverged or non-finite time residual) goes back to the state before it.
+  `nts` still bounds the total number of steps. A failed step (Newton divergence or
+  solver failure, or a diverged or non-finite time residual) goes back to the state
+  before it. A step where Newton only reaches `nrp` iterations is kept, as it is
+  without the ramp.
   It is retried with half the dt increase of its level (in log dt; at the first
   level, dt / `dt_ramp_factor`), up to `dt_ramp_max_retries` (default 5) times
   per level ("DT STEP REJECTED" in the log).

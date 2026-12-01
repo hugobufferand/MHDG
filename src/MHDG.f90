@@ -207,9 +207,12 @@ PROGRAM MHDG
            CYCLE
         END IF
         ! dt ramp: a failed step is retried from the previous one with a smaller dt
-        IF (dt_ramp_retry(newton_result%status%message)) THEN
-           it = it + 1
-           CYCLE
+        ! (not a step kept as before when Newton only reached nrp iterations)
+        IF (.NOT. newton_limit_accepted(newton_result)) THEN
+           IF (dt_ramp_retry(newton_result%status%message)) THEN
+              it = it + 1
+              CYCLE
+           END IF
         END IF
      END IF
      CALL handle_newton_result(newton_result)
