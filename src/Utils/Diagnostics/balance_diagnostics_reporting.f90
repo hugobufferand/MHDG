@@ -82,6 +82,11 @@ CONTAINS
     WRITE(6,'(A,2(2X,A,1X,ES11.2))') '      components', &
          &'Ohmic',heating%ohmic, &
          &'external',heating%external
+    ! Electron energy losses (positive = lost by the electrons)
+    WRITE(6,'(A,3(2X,A,1X,ES11.2))') '    radiated power [W]', &
+         &'impurity',-term_value(this,equation_nEe,term_radiation), &
+         &'H ionisation',-term_value(this,equation_nEe,term_ionization), &
+         &'H recombination (net)',-term_value(this,equation_nEe,term_recombination)
 
     WRITE(6,'(A)') '  Balances'
     WRITE(6,'(A,2(2X,A,1X,ES11.2))') '    physical imbalance', &

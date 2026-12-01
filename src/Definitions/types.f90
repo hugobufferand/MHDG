@@ -446,6 +446,9 @@ MODULE types
      LOGICAL :: adapt_before_reduce ! psdtime + time adaptivity: adapt and re-converge at the same D before each reduction
      LOGICAL :: ramp_retry       ! psdtime: on a failed D level, go back to the last converged D and retry a smaller step
      INTEGER :: ramp_max_retries ! psdtime: maximum number of retries (step halvings in log D) per D level
+     LOGICAL :: impurity_ramp    ! psdtime + impurity_radiation: once D reaches diffmin, ramp the impurity concentrations up to their target
+     REAL*8  :: impurity_ramp_start  ! impurity_ramp: starting concentrations, as a fraction of the target ones
+     REAL*8  :: impurity_ramp_factor ! impurity_ramp: concentration growth factor per converged level (>1)
      INTEGER :: shockcp ! Shock capturing option
      INTEGER :: limrho  ! Add a source for limiting the min value of rho
      INTEGER :: difcor  ! Add diffusion in corners
