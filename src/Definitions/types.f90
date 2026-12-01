@@ -449,6 +449,10 @@ MODULE types
      LOGICAL :: impurity_ramp    ! psdtime + impurity_radiation: once D reaches diffmin, ramp the impurity concentrations up to their target
      REAL*8  :: impurity_ramp_start  ! impurity_ramp: starting concentrations, as a fraction of the target ones
      REAL*8  :: impurity_ramp_factor ! impurity_ramp: concentration growth factor per converged level (>1)
+     CHARACTER(LEN=16) :: impurity_ramp_mode ! 'geometric' (x impurity_ramp_factor) or 'linear' (+ adaptive step)
+     REAL*8  :: impurity_ramp_step     ! linear: first step, as a fraction of the target concentrations
+     REAL*8  :: impurity_ramp_growth   ! linear: step x growth after a level converged without retry (>= 1)
+     REAL*8  :: impurity_ramp_step_max ! linear: largest step, as a fraction of the target concentrations
      INTEGER :: shockcp ! Shock capturing option
      INTEGER :: limrho  ! Add a source for limiting the min value of rho
      INTEGER :: difcor  ! Add diffusion in corners

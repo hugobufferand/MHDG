@@ -123,6 +123,11 @@ MODULE Main_utils
   INTEGER, PRIVATE :: ramp_kind = ramp_kind_diffusion
   REAL*8, PRIVATE  :: imp_scale = 1.d0                   ! current concentrations / target ones
   REAL*8, ALLOCATABLE, PRIVATE :: imp_target(:)          ! target concentrations (impurity_model.nml)
+  ! impurity_ramp_mode = 'linear': the concentration grows by imp_step (fraction of the
+  ! target) per level; the step grows after an easy level and is halved by a retry
+  REAL*8, PRIVATE  :: imp_step = 0.d0
+  INTEGER, PRIVATE :: imp_levels = 0                     ! impurity levels started
+  LOGICAL, PRIVATE :: imp_level_retried = .FALSE.        ! the current level needed a retry
 
 
 CONTAINS
@@ -2027,6 +2032,9 @@ ENDSUBROUTINE update_delta_te
     imp_target = phys%impurity_concentrations
     imp_scale = switch%impurity_ramp_start
     phys%impurity_concentrations = imp_target*imp_scale
+    imp_step = switch%impurity_ramp_step
+    imp_levels = 0
+    imp_level_retried = .FALSE.
     IF (MPIvar%glob_id .EQ. 0) WRITE (6, '(A,64ES11.3)') ' Impurity ramp: starting concentrations ', &
          phys%impurity_concentrations
   ENDSUBROUTINE impurity_ramp_init
@@ -2036,21 +2044,43 @@ ENDSUBROUTINE update_delta_te
     impurity_ramp_pending = switch%impurity_ramp .AND. imp_scale < 1.d0 - 1.d-10
   END FUNCTION impurity_ramp_pending
 
+  LOGICAL FUNCTION impurity_ramp_linear()
+    impurity_ramp_linear = TRIM(switch%impurity_ramp_mode) == 'linear'
+  END FUNCTION impurity_ramp_linear
+
   SUBROUTINE increase_impurity()
-    ! Next impurity level: concentrations x impurity_ramp_factor, stopping exactly at the target
+    ! Next impurity level, stopping exactly at the target:
+    ! geometric: concentrations x impurity_ramp_factor;
+    ! linear: + imp_step x target, the step x impurity_ramp_growth (up to impurity_ramp_step_max)
+    ! when the previous level converged without retry.
     REAL*8 :: factor
     IF (ramp_kind /= ramp_kind_impurity) THEN
        ramp_kind = ramp_kind_impurity
        ramp_factor_limit = 0.d0                     ! the D-step limit does not apply here
     END IF
-    factor = MAX(1.d0/switch%impurity_ramp_factor, imp_scale)
-    IF (ramp_factor_limit > 0.d0 .AND. factor < ramp_factor_limit) factor = ramp_factor_limit
+    IF (impurity_ramp_linear()) THEN
+       IF (imp_levels > 0 .AND. .NOT. imp_level_retried) &
+            imp_step = MIN(imp_step*switch%impurity_ramp_growth, switch%impurity_ramp_step_max)
+       ! no last sliver: when less than a quarter step would remain, go to the target now
+       IF (1.d0 - imp_scale - imp_step < 0.25d0*imp_step .AND. 1.d0 - imp_scale <= switch%impurity_ramp_step_max) THEN
+          factor = imp_scale
+       ELSE
+          factor = imp_scale/MIN(imp_scale + imp_step, 1.d0)
+       END IF
+    ELSE
+       factor = MAX(1.d0/switch%impurity_ramp_factor, imp_scale)
+       IF (ramp_factor_limit > 0.d0 .AND. factor < ramp_factor_limit) factor = ramp_factor_limit
+    END IF
+    imp_levels = imp_levels + 1
+    imp_level_retried = .FALSE.
     ramp_last_factor = factor
     CALL scale_ramp_parameter(factor)
     IF (MPIvar%glob_id .EQ. 0) THEN
        WRITE (6, *) "************************************************"
        WRITE (6, '(A,ES11.3,A,64ES11.3)') " Increasing impurity concentration: ", imp_scale, &
             " of the target, concentrations ", phys%impurity_concentrations
+       IF (impurity_ramp_linear()) WRITE (6, '(A,ES11.3,A)') " Impurity step: ", imp_scale*(1.d0 - factor), &
+            " of the target"
        WRITE (6, *) "************************************************"
     END IF
     CALL ramp_start_level_dt()
@@ -2130,9 +2160,17 @@ ENDSUBROUTINE update_delta_te
     ! reduction in log D. Returns .FALSE. when no retry is possible (caller stops as before).
     CHARACTER(LEN=*), INTENT(IN) :: reason
     REAL*8 :: new_factor, D_ok, c_ok
+    LOGICAL :: linear, too_small
     ramp_retry_step = .FALSE.
     IF (.NOT. (switch%psdtime .AND. switch%ramp_retry .AND. ramp_accepted_valid)) RETURN
-    IF (ramp_retries >= switch%ramp_max_retries .OR. ramp_last_factor > 0.999d0) THEN
+    ! linear impurity ramp: the step is halved (in concentration), down to 1e-4 x target
+    linear = ramp_kind == ramp_kind_impurity .AND. impurity_ramp_linear()
+    IF (linear) THEN
+       too_small = imp_scale*(1.d0 - ramp_last_factor) < 2.d-4
+    ELSE
+       too_small = ramp_last_factor > 0.999d0
+    END IF
+    IF (ramp_retries >= switch%ramp_max_retries .OR. too_small) THEN
        IF (MPIvar%glob_id .EQ. 0) THEN
           IF (ramp_kind == ramp_kind_impurity) THEN
              WRITE (6, *) "IMPURITY STEP FAILED, no retry left: ", TRIM(reason)
@@ -2143,9 +2181,16 @@ ENDSUBROUTINE update_delta_te
        RETURN
     END IF
     ramp_retries = ramp_retries + 1
-    new_factor = SQRT(ramp_last_factor)
     D_ok = phys%diff_n/ramp_last_factor
     c_ok = imp_scale*ramp_last_factor
+    IF (linear) THEN
+       imp_step = 0.5d0*(imp_scale - c_ok)
+       new_factor = c_ok/(c_ok + imp_step)
+       imp_level_retried = .TRUE.
+    ELSE
+       new_factor = SQRT(ramp_last_factor)
+       IF (ramp_kind == ramp_kind_impurity) imp_level_retried = .TRUE.
+    END IF
     IF (MPIvar%glob_id .EQ. 0 .AND. ramp_kind == ramp_kind_impurity) THEN
        WRITE (6, '(/,A)') '***************************************************************'
        WRITE (6, '(A,I0,A,I0,2A)') 'IMPURITY STEP REJECTED (', ramp_retries, '/', switch%ramp_max_retries, '): ', TRIM(reason)
@@ -2164,7 +2209,7 @@ ENDSUBROUTINE update_delta_te
     CALL rollback_time_step(ramp_accepted)
     CALL scale_ramp_parameter(new_factor/ramp_last_factor)
     ramp_last_factor = new_factor
-    ramp_factor_limit = new_factor
+    IF (.NOT. linear) ramp_factor_limit = new_factor
     ! same sequence as after a reduction in the time loop
     CALL update_solution()
     time%it = 0

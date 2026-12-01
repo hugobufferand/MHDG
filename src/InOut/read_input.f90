@@ -42,6 +42,8 @@ SUBROUTINE READ_input()
   INTEGER               :: ramp_max_retries
   LOGICAL               :: impurity_ramp
   REAL*8                :: impurity_ramp_start, impurity_ramp_factor
+  CHARACTER(LEN=16)     :: impurity_ramp_mode
+  REAL*8                :: impurity_ramp_step, impurity_ramp_growth, impurity_ramp_step_max
   REAL*8                :: ramp_dt_start, ramp_dt_growth
   INTEGER               :: i_lev
   REAL*8, PARAMETER     :: time_input_unset = -HUGE(1.d0)
@@ -126,7 +128,8 @@ SUBROUTINE READ_input()
 
   ! Defining the variables to READ from the file
   NAMELIST /SWITCH_LST/ steady,read_gmsh, readMeshFromSol, set_2d_order, order_2d, gmsh2h5, axisym,external_heating, impurity_radiation, init, driftdia, driftexb, testcase, OhmicSrc, ME,diff_reverse_Ip, target_variable, RMP, Ripple, psdtime, diffred, diffmin, &
-       & diff_levels, adapt_before_reduce, ramp_retry, ramp_max_retries, impurity_ramp, impurity_ramp_start, impurity_ramp_factor, shockcp, limrho, difcor, thresh, filter, decoup, ckeramp, saveNR, saveTau, transport_1d, fixdPotLim, dirivortcore,dirivortlim, convvort,pertini,&
+       & diff_levels, adapt_before_reduce, ramp_retry, ramp_max_retries, impurity_ramp, impurity_ramp_start, impurity_ramp_factor, &
+       & impurity_ramp_mode, impurity_ramp_step, impurity_ramp_growth, impurity_ramp_step_max, shockcp, limrho, difcor, thresh, filter, decoup, ckeramp, saveNR, saveTau, transport_1d, fixdPotLim, dirivortcore,dirivortlim, convvort,pertini,&
        & logrho,bxgradb,flux_limiter,import_diffusion_1D,neutral_perpendicular_diffusion,&
        & neutral_wall_sources_in_elements,neutral_flux_limiter_save_2d
   NAMELIST /INPUT_LST/ field_path, field_dimensions,field_from_grid,compute_from_flux,divide_by_2pi, jtor_path, jtor_dimensions,external_heating_path,external_heating_from_grid, save_folder,puff_path,puff_dimension,target_density_path,target_density_dimension,target_density_xpr_path,target_density_xpr_dimension,zeff_path,zeff_dimension, diffusion_1D_path, transport_model_path, impurity_model_path
@@ -216,6 +219,10 @@ SUBROUTINE READ_input()
   impurity_ramp = .FALSE.
   impurity_ramp_start = 0.01d0
   impurity_ramp_factor = 2.d0
+  impurity_ramp_mode = 'geometric'
+  impurity_ramp_step = 0.1d0
+  impurity_ramp_growth = 1.5d0
+  impurity_ramp_step_max = 0.3d0
   neutral_flux_limiter_tn_source = 'ti'
   neutral_flux_limiter_tn_eV = 0.d0
   neutral_flux_limiter_eps = 0.d0
@@ -461,6 +468,10 @@ SUBROUTINE READ_input()
   switch%impurity_ramp        = impurity_ramp
   switch%impurity_ramp_start  = impurity_ramp_start
   switch%impurity_ramp_factor = impurity_ramp_factor
+  switch%impurity_ramp_mode   = impurity_ramp_mode
+  switch%impurity_ramp_step   = impurity_ramp_step
+  switch%impurity_ramp_growth = impurity_ramp_growth
+  switch%impurity_ramp_step_max = impurity_ramp_step_max
   IF (impurity_ramp) THEN
      IF (.NOT. (psdtime .AND. impurity_radiation)) THEN
         WRITE (6, *) "Error: SWITCH_LST impurity_ramp needs psdtime = .true. and impurity_radiation = .true."
@@ -474,8 +485,23 @@ SUBROUTINE READ_input()
         WRITE (6, *) "Error: SWITCH_LST impurity_ramp is incompatible with impurity feedback (target_variable = 3)"
         STOP 1
      END IF
-     IF (impurity_ramp_start <= 0.d0 .OR. impurity_ramp_start > 1.d0 .OR. impurity_ramp_factor <= 1.d0) THEN
-        WRITE (6, *) "Error: SWITCH_LST impurity_ramp_start must be in (0, 1] and impurity_ramp_factor > 1"
+     IF (TRIM(impurity_ramp_mode) /= 'geometric' .AND. TRIM(impurity_ramp_mode) /= 'linear') THEN
+        WRITE (6, *) "Error: SWITCH_LST impurity_ramp_mode must be 'geometric' or 'linear', not '", &
+             TRIM(impurity_ramp_mode), "'"
+        STOP 1
+     END IF
+     IF (impurity_ramp_start <= 0.d0 .OR. impurity_ramp_start > 1.d0) THEN
+        WRITE (6, *) "Error: SWITCH_LST impurity_ramp_start must be in (0, 1]"
+        STOP 1
+     END IF
+     IF (TRIM(impurity_ramp_mode) == 'geometric' .AND. impurity_ramp_factor <= 1.d0) THEN
+        WRITE (6, *) "Error: SWITCH_LST impurity_ramp_factor must be > 1"
+        STOP 1
+     END IF
+     IF (TRIM(impurity_ramp_mode) == 'linear' .AND. (impurity_ramp_step <= 0.d0 .OR. impurity_ramp_step > 1.d0 &
+          .OR. impurity_ramp_growth < 1.d0 .OR. impurity_ramp_step_max < impurity_ramp_step)) THEN
+        WRITE (6, *) "Error: SWITCH_LST linear impurity ramp: impurity_ramp_step must be in (0, 1], ", &
+             "impurity_ramp_growth >= 1 and impurity_ramp_step_max >= impurity_ramp_step"
         STOP 1
      END IF
   END IF
@@ -870,7 +896,11 @@ SUBROUTINE READ_input()
      IF (switch%psdtime .AND. ramp_retry) THEN
         PRINT *, '  Diffusion ramp: failed D steps retried with half the step in log D, up to ', ramp_max_retries, ' times'
      END IF
-     IF (switch%impurity_ramp) THEN
+     IF (switch%impurity_ramp .AND. TRIM(impurity_ramp_mode) == 'linear') THEN
+        PRINT *, '  Impurity ramp at D = diffmin (linear): concentrations from ', impurity_ramp_start, &
+             ' of the target, + steps of ', impurity_ramp_step, ' x', impurity_ramp_growth, &
+             ' after each level converged without retry, at most ', impurity_ramp_step_max
+     ELSEIF (switch%impurity_ramp) THEN
         PRINT *, '  Impurity ramp at D = diffmin: concentrations from ', impurity_ramp_start, &
              ' of the target, x', impurity_ramp_factor, ' per converged level'
      END IF
