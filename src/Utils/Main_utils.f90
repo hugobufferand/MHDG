@@ -116,6 +116,13 @@ MODULE Main_utils
   REAL*8, PRIVATE  :: ramp_last_factor = 1.d0            ! D factor applied since ramp_accepted
   REAL*8, PRIVATE  :: ramp_factor_limit = 0.d0           ! smallest allowed factor after a retry (0: none)
   INTEGER, PRIVATE :: ramp_retries = 0                   ! retries of the current D level
+  ! The ramp steps one parameter at a time: the diffusion (factor < 1), then with
+  ! SWITCH_LST impurity_ramp the impurity concentrations, divided by the step factor
+  ! (also < 1), so that the retry logic (sqrt of the factor, limit) is the same for both.
+  INTEGER, PARAMETER, PRIVATE :: ramp_kind_diffusion = 1, ramp_kind_impurity = 2
+  INTEGER, PRIVATE :: ramp_kind = ramp_kind_diffusion
+  REAL*8, PRIVATE  :: imp_scale = 1.d0                   ! current concentrations / target ones
+  REAL*8, ALLOCATABLE, PRIVATE :: imp_target(:)          ! target concentrations (impurity_model.nml)
 
 
 CONTAINS
@@ -2007,9 +2014,59 @@ ENDSUBROUTINE update_delta_te
 #endif
        WRITE (6, *) "************************************************"
     END IF
+    ramp_kind = ramp_kind_diffusion
     CALL scale_diffusion(factor)
     CALL ramp_start_level_dt()
   ENDSUBROUTINE reduce_diffusion
+
+  SUBROUTINE impurity_ramp_init()
+    ! SWITCH_LST impurity_ramp: start from impurity_ramp_start x the target concentrations
+    IF (.NOT. switch%impurity_ramp) RETURN
+    IF (ALLOCATED(imp_target)) DEALLOCATE(imp_target)
+    ALLOCATE(imp_target(phys%n_impurities))
+    imp_target = phys%impurity_concentrations
+    imp_scale = switch%impurity_ramp_start
+    phys%impurity_concentrations = imp_target*imp_scale
+    IF (MPIvar%glob_id .EQ. 0) WRITE (6, '(A,64ES11.3)') ' Impurity ramp: starting concentrations ', &
+         phys%impurity_concentrations
+  ENDSUBROUTINE impurity_ramp_init
+
+  LOGICAL FUNCTION impurity_ramp_pending()
+    ! The impurity concentrations are still below their target
+    impurity_ramp_pending = switch%impurity_ramp .AND. imp_scale < 1.d0 - 1.d-10
+  END FUNCTION impurity_ramp_pending
+
+  SUBROUTINE increase_impurity()
+    ! Next impurity level: concentrations x impurity_ramp_factor, stopping exactly at the target
+    REAL*8 :: factor
+    IF (ramp_kind /= ramp_kind_impurity) THEN
+       ramp_kind = ramp_kind_impurity
+       ramp_factor_limit = 0.d0                     ! the D-step limit does not apply here
+    END IF
+    factor = MAX(1.d0/switch%impurity_ramp_factor, imp_scale)
+    IF (ramp_factor_limit > 0.d0 .AND. factor < ramp_factor_limit) factor = ramp_factor_limit
+    ramp_last_factor = factor
+    CALL scale_ramp_parameter(factor)
+    IF (MPIvar%glob_id .EQ. 0) THEN
+       WRITE (6, *) "************************************************"
+       WRITE (6, '(A,ES11.3,A,64ES11.3)') " Increasing impurity concentration: ", imp_scale, &
+            " of the target, concentrations ", phys%impurity_concentrations
+       WRITE (6, *) "************************************************"
+    END IF
+    CALL ramp_start_level_dt()
+  ENDSUBROUTINE increase_impurity
+
+  SUBROUTINE scale_ramp_parameter(factor)
+    ! Apply a ramp step factor to the parameter being ramped (see ramp_kind)
+    REAL*8, INTENT(IN) :: factor
+    IF (ramp_kind == ramp_kind_impurity) THEN
+       imp_scale = imp_scale/factor
+       IF (ABS(imp_scale - 1.d0) < 1.d-10) imp_scale = 1.d0
+       phys%impurity_concentrations = imp_target*imp_scale
+    ELSE
+       CALL scale_diffusion(factor)
+    END IF
+  ENDSUBROUTINE scale_ramp_parameter
 
   SUBROUTINE scale_diffusion(factor)
     ! Multiply all the perpendicular diffusions by factor (their ratios are kept)
@@ -2072,17 +2129,30 @@ ENDSUBROUTINE update_delta_te
     ! Go back to the last converged D (solution, mesh, clock) and retry with half the
     ! reduction in log D. Returns .FALSE. when no retry is possible (caller stops as before).
     CHARACTER(LEN=*), INTENT(IN) :: reason
-    REAL*8 :: new_factor, D_ok
+    REAL*8 :: new_factor, D_ok, c_ok
     ramp_retry_step = .FALSE.
     IF (.NOT. (switch%psdtime .AND. switch%ramp_retry .AND. ramp_accepted_valid)) RETURN
     IF (ramp_retries >= switch%ramp_max_retries .OR. ramp_last_factor > 0.999d0) THEN
-       IF (MPIvar%glob_id .EQ. 0) WRITE (6, *) "D STEP FAILED, no retry left: ", TRIM(reason)
+       IF (MPIvar%glob_id .EQ. 0) THEN
+          IF (ramp_kind == ramp_kind_impurity) THEN
+             WRITE (6, *) "IMPURITY STEP FAILED, no retry left: ", TRIM(reason)
+          ELSE
+             WRITE (6, *) "D STEP FAILED, no retry left: ", TRIM(reason)
+          END IF
+       END IF
        RETURN
     END IF
     ramp_retries = ramp_retries + 1
     new_factor = SQRT(ramp_last_factor)
     D_ok = phys%diff_n/ramp_last_factor
-    IF (MPIvar%glob_id .EQ. 0) THEN
+    c_ok = imp_scale*ramp_last_factor
+    IF (MPIvar%glob_id .EQ. 0 .AND. ramp_kind == ramp_kind_impurity) THEN
+       WRITE (6, '(/,A)') '***************************************************************'
+       WRITE (6, '(A,I0,A,I0,2A)') 'IMPURITY STEP REJECTED (', ramp_retries, '/', switch%ramp_max_retries, '): ', TRIM(reason)
+       WRITE (6, '(A,ES12.4,A,ES12.4,A)') '  Failed:  concentration = ', c_ok, ' -> ', imp_scale, ' of the target'
+       WRITE (6, '(A,ES12.4,A,ES12.4,A)') '  Retry:   concentration = ', c_ok, ' -> ', c_ok/new_factor, ' of the target'
+       WRITE (6, '(A,/)') '***************************************************************'
+    ELSEIF (MPIvar%glob_id .EQ. 0) THEN
        WRITE (6, '(/,A)') '***************************************************************'
        WRITE (6, '(A,I0,A,I0,2A)') 'D STEP REJECTED (', ramp_retries, '/', switch%ramp_max_retries, '): ', TRIM(reason)
        WRITE (6, '(A,ES12.4,A,ES12.4,A)') '  Failed:  D = ', D_ok*simpar%refval_diffusion, ' -> ', &
@@ -2092,7 +2162,7 @@ ENDSUBROUTINE update_delta_te
        WRITE (6, '(A,/)') '***************************************************************'
     END IF
     CALL rollback_time_step(ramp_accepted)
-    CALL scale_diffusion(new_factor/ramp_last_factor)
+    CALL scale_ramp_parameter(new_factor/ramp_last_factor)
     ramp_last_factor = new_factor
     ramp_factor_limit = new_factor
     ! same sequence as after a reduction in the time loop

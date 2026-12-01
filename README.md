@@ -126,6 +126,14 @@ directory unless absolute paths are supplied:
   names (`'N'`, `'W'`) and non-negative concentrations are arrays, with
   concentrations expressed as fractions of electron density. Mixture settings
   and the moving-equilibrium concentration-file controls belong in this file.
+- Impurity ramp (`SWITCH_LST`, pseudo-time `psdtime` runs): with
+  `impurity_ramp = .true.` the run starts with `impurity_ramp_start` (default
+  0.01) times the concentrations of `impurity_model.nml`. Once the diffusion
+  has reached `diffmin` and converged, the concentrations are multiplied by
+  `impurity_ramp_factor` (default 2) at each converged level, up to the target;
+  the run ends at the target. `ramp_retry`, `ramp_dt_start` and
+  `adapt_before_reduce` apply to these steps as to the D steps. All species
+  are scaled together. The balance summary prints the radiated power.
 
 The feedback gains apply to the existing density and impurity controllers. The spelling
 `feedback_propotional_gain` (and its `_xpr` counterpart) matches the reader.

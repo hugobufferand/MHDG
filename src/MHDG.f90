@@ -139,6 +139,8 @@ PROGRAM MHDG
 
   restart_adapt = adapt%rest_adapt
   CALL set_parameters()
+  ! SWITCH_LST impurity_ramp: start from a fraction of the target concentrations
+  CALL impurity_ramp_init()
 
 #ifdef PARALL
   ! initialise comunication
@@ -272,19 +274,26 @@ PROGRAM MHDG
               ELSE
                  level_adapted = .FALSE.
 
-                 ! Converged at the minimum diffusion: the ramp is complete
-                 IF (phys%diff_n .LE. switch%diffmin*(1.d0 + 1.d-10)) THEN
+                 ! Converged at the minimum diffusion (and, with impurity_ramp, at the
+                 ! target impurity concentrations): the ramp is complete
+                 IF (phys%diff_n .LE. switch%diffmin*(1.d0 + 1.d-10) .AND. .NOT. impurity_ramp_pending()) THEN
                     IF (MPIvar%glob_id .EQ. 0) THEN
                        WRITE (6, *) "**********************************************"
                        WRITE (6, *) "Minimum diffusion reached: diffusion ramp done"
+                       IF (switch%impurity_ramp) WRITE (6, *) "Target impurity concentrations reached: impurity ramp done"
                        WRITE (6, *) "**********************************************"
                     END IF
                     EXIT
                  END IF
 
-                 ! reduce diffusion (ramp_retry: keep this converged state to come back to)
+                 ! reduce diffusion, or at diffmin increase the impurities
+                 ! (ramp_retry: keep this converged state to come back to)
                  CALL ramp_capture()
-                 CALL reduce_diffusion()
+                 IF (phys%diff_n .LE. switch%diffmin*(1.d0 + 1.d-10)) THEN
+                    CALL increase_impurity()
+                 ELSE
+                    CALL reduce_diffusion()
+                 END IF
 
                  ! update sol%u0
                  CALL update_solution()
