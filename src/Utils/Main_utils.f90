@@ -130,6 +130,7 @@ MODULE Main_utils
   TYPE(accepted_step_state_t), PRIVATE :: dtr_state     ! state before the current time step
   LOGICAL, PRIVATE :: dtr_valid = .FALSE., dtr_done = .FALSE.
   REAL*8, PRIVATE  :: dtr_prev = 0.d0                    ! dt of the previous level (0: first level)
+  INTEGER, PRIVATE :: ramp_dt_count = 0                  ! TIME_LST ramp_dt_steps: steps done at the current dt
   INTEGER, PRIVATE :: dtr_count = 0, dtr_retries = 0     ! steps done / retries at the current level
   INTEGER, PRIVATE :: imp_levels = 0                     ! impurity levels started
   LOGICAL, PRIVATE :: imp_level_retried = .FALSE.        ! the current level needed a retry
@@ -2219,14 +2220,23 @@ ENDSUBROUTINE update_delta_te
     ! (a variable dt is only consistent with the first-order scheme, tis = 1)
     IF (.NOT. switch%psdtime .OR. time%ramp_dt_start <= 0.d0 .OR. time%tis /= 1) RETURN
     time%dt = MIN(time%ramp_dt_start, time%dt0)
+    ramp_dt_count = 0
     IF (MPIvar%glob_id .EQ. 0) WRITE (6, *) "Ramp time step reset to dt = ", time%dt
   ENDSUBROUTINE ramp_start_level_dt
 
   SUBROUTINE ramp_grow_dt(iterations)
-    ! Grow dt after a step of the current D level whose Newton solve was easy
+    ! Grow dt within a level: every ramp_dt_steps time steps if given, else after a step
+    ! whose Newton solve was easy
     INTEGER, INTENT(IN) :: iterations
     IF (.NOT. switch%psdtime .OR. time%ramp_dt_start <= 0.d0 .OR. time%tis /= 1) RETURN
-    IF (time%dt >= time%dt0 .OR. iterations > MAX(1, numer%nrp/2)) RETURN
+    IF (time%dt >= time%dt0) RETURN
+    IF (time%ramp_dt_steps > 0) THEN
+       ramp_dt_count = ramp_dt_count + 1
+       IF (ramp_dt_count < time%ramp_dt_steps) RETURN
+       ramp_dt_count = 0
+    ELSEIF (iterations > MAX(1, numer%nrp/2)) THEN
+       RETURN
+    END IF
     time%dt = MIN(time%dt*time%ramp_dt_growth, time%dt0)
     IF (MPIvar%glob_id .EQ. 0) WRITE (6, *) "Ramp time step increased to dt = ", time%dt
   ENDSUBROUTINE ramp_grow_dt

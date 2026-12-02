@@ -188,6 +188,8 @@ PROGRAM MHDG
   IF (switch%ME .OR. .NOT. time%legacy_input) it0 = time%it + 1
   ! TIME_LST dt_ramp_start: the first dt of the dt ramp (after any restart)
   CALL dt_ramp_init()
+  ! TIME_LST ramp_dt_steps: the first level of a ramp also starts at ramp_dt_start
+  IF (time%ramp_dt_steps > 0) CALL ramp_start_level_dt()
   dt0 = time%dt
 
   !*******************************************************

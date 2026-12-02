@@ -569,7 +569,8 @@ MODULE types
      REAL*8      :: dt_growth_factor = 1.2d0
      INTEGER     :: dt_growth_easy_steps = 2
      REAL*8      :: ramp_dt_start = 0.d0  ! psdtime: dt at the start of each D level (0: always dt0)
-     REAL*8      :: ramp_dt_growth = 4.d0 ! psdtime: dt growth factor per easy step, up to dt0
+     REAL*8      :: ramp_dt_growth = 4.d0 ! psdtime: dt growth factor per easy step (or every ramp_dt_steps steps), up to dt0
+     INTEGER     :: ramp_dt_steps = 0     ! psdtime: time steps per dt value in each level (0: grow after each easy step)
      ! dt ramp of a plain (legacy) time run, e.g. the initialisation: dt levels
      ! dt_ramp_start, x dt_ramp_factor, ..., dt0, dt_ramp_steps time steps each
      REAL*8      :: dt_ramp_start = 0.d0  ! first dt (0: no dt ramp)

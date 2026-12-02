@@ -142,6 +142,12 @@ directory unless absolute paths are supplied:
     to the target, if that stays within the max step. `ramp_retry`, `ramp_dt_start` and
   `adapt_before_reduce` apply to these steps as to the D steps. All species
   are scaled together. The balance summary prints the radiated power.
+- dt within the levels of a D or impurity ramp (`TIME_LST`, `psdtime` runs): with
+  `ramp_dt_start > 0` each level starts at that dt, which grows by `ramp_dt_growth`
+  (default 4) up to `dt0`: every `ramp_dt_steps` time steps if it is > 0, else
+  (default 0) after each easy step. With `ramp_dt_steps > 0` the first level starts
+  at `ramp_dt_start` too. A level ends as soon as the residual reaches `tTM`, which
+  can be before dt reaches `dt0`.
 - dt ramp (`TIME_LST`, plain time runs such as an initialisation: `psdtime` and
   `steady` false, no `time_mode`, `tis = 1`): with `dt_ramp_start > 0` the run
   starts at dt = `dt_ramp_start`. After `dt_ramp_steps` time steps (default 20)
