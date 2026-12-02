@@ -123,6 +123,17 @@ MODULE Main_utils
   INTEGER, PRIVATE :: ramp_kind = ramp_kind_diffusion
   REAL*8, PRIVATE  :: imp_scale = 1.d0                   ! current concentrations / target ones
   REAL*8, ALLOCATABLE, PRIVATE :: imp_target(:)          ! target concentrations (impurity_model.nml)
+  ! impurity_ramp_mode = 'linear': the concentration grows by imp_step (fraction of the
+  ! target) per level; the step grows after an easy level and is halved by a retry
+  REAL*8, PRIVATE  :: imp_step = 0.d0
+  ! TIME_LST dt_ramp_*: dt ramp of a plain time run (see dt_ramp_after_step)
+  TYPE(accepted_step_state_t), PRIVATE :: dtr_state     ! state before the current time step
+  LOGICAL, PRIVATE :: dtr_valid = .FALSE., dtr_done = .FALSE.
+  REAL*8, PRIVATE  :: dtr_prev = 0.d0                    ! dt of the previous level (0: first level)
+  INTEGER, PRIVATE :: ramp_dt_count = 0                  ! TIME_LST ramp_dt_steps: steps done at the current dt
+  INTEGER, PRIVATE :: dtr_count = 0, dtr_retries = 0     ! steps done / retries at the current level
+  INTEGER, PRIVATE :: imp_levels = 0                     ! impurity levels started
+  LOGICAL, PRIVATE :: imp_level_retried = .FALSE.        ! the current level needed a retry
 
 
 CONTAINS
@@ -570,12 +581,18 @@ CONTAINS
     CALL free_mat()
   END SUBROUTINE discard_trial_linear_system
 
+  LOGICAL FUNCTION newton_limit_accepted(result)
+    ! Newton stopped at nrp iterations in a run that keeps such a step (with a warning)
+    TYPE(newton_result_t), INTENT(IN) :: result
+    newton_limit_accepted = result%iteration_limit_reached .AND. time%legacy_input .AND. &
+         (switch%steady .OR. switch%psdtime .OR. (nb_args == 1 .AND. .NOT. switch%ME))
+  END FUNCTION newton_limit_accepted
+
   SUBROUTINE handle_newton_result(result)
     TYPE(newton_result_t), INTENT(IN) :: result
 
     IF (result%status%outcome == solve_success) RETURN
-    IF (result%iteration_limit_reached .AND. time%legacy_input .AND. &
-        (switch%steady .OR. switch%psdtime .OR. (nb_args == 1 .AND. .NOT. switch%ME))) THEN
+    IF (newton_limit_accepted(result)) THEN
        IF (MPIvar%glob_id == 0) WRITE(6,*) &
             'Warning: Newton iteration limit reached; retaining finite initialization/steady-state output. Residual: ', errNR
     ELSE
@@ -2027,6 +2044,9 @@ ENDSUBROUTINE update_delta_te
     imp_target = phys%impurity_concentrations
     imp_scale = switch%impurity_ramp_start
     phys%impurity_concentrations = imp_target*imp_scale
+    imp_step = switch%impurity_ramp_step
+    imp_levels = 0
+    imp_level_retried = .FALSE.
     IF (MPIvar%glob_id .EQ. 0) WRITE (6, '(A,64ES11.3)') ' Impurity ramp: starting concentrations ', &
          phys%impurity_concentrations
   ENDSUBROUTINE impurity_ramp_init
@@ -2036,21 +2056,128 @@ ENDSUBROUTINE update_delta_te
     impurity_ramp_pending = switch%impurity_ramp .AND. imp_scale < 1.d0 - 1.d-10
   END FUNCTION impurity_ramp_pending
 
+  LOGICAL FUNCTION dt_ramp_active()
+    ! TIME_LST dt_ramp_start > 0 (checked in read_input: plain legacy time run, tis = 1)
+    dt_ramp_active = time%dt_ramp_start > 0.d0 .AND. time%legacy_input .AND. &
+         .NOT. switch%psdtime .AND. .NOT. switch%steady
+  END FUNCTION dt_ramp_active
+
+  SUBROUTINE dt_ramp_init()
+    ! First dt level (called just before the time loop, after any restart)
+    IF (.NOT. dt_ramp_active()) RETURN
+    time%dt = MIN(time%dt_ramp_start, time%dt0)
+    dtr_prev = 0.d0
+    dtr_count = 0
+    dtr_retries = 0
+    dtr_done = .FALSE.
+    IF (MPIvar%glob_id .EQ. 0) WRITE (6, '(A,ES11.3,A,ES11.3,A,I0,A)') ' DT RAMP: dt = ', time%dt, &
+         ' (up to dt0 = ', time%dt0, ', ', time%dt_ramp_steps, ' steps per level)'
+  ENDSUBROUTINE dt_ramp_init
+
+  SUBROUTINE dt_ramp_capture()
+    ! Keep the state before each time step, to come back to it if the step fails.
+    ! Time adaptivity changes the mesh only after an accepted step: the mesh is the same
+    ! when a step fails, so it is kept only with NR adaptivity (a new mesh inside Newton).
+    IF (.NOT. dt_ramp_active()) RETURN
+    CALL dtr_state%capture()
+    IF (adapt%adaptivity .AND. adapt%NR_adapt) CALL dtr_state%capture_mesh()
+    dtr_valid = .TRUE.
+  ENDSUBROUTINE dt_ramp_capture
+
+  SUBROUTINE dt_ramp_after_step()
+    ! After an accepted step: next dt level after dt_ramp_steps steps; done once the
+    ! dt0 level has made its steps (dt_ramp_finished)
+    IF (.NOT. dt_ramp_active() .OR. dtr_done) RETURN
+    dtr_count = dtr_count + 1
+    IF (dtr_count < time%dt_ramp_steps) RETURN
+    IF (time%dt >= time%dt0*(1.d0 - 1.d-12)) THEN
+       dtr_done = .TRUE.
+       IF (MPIvar%glob_id .EQ. 0) THEN
+          WRITE (6, *) "**********************************************"
+          WRITE (6, *) "dt ramp done: dt0 reached"
+          WRITE (6, *) "**********************************************"
+       END IF
+       RETURN
+    END IF
+    dtr_prev = time%dt
+    time%dt = MIN(time%dt*time%dt_ramp_factor, time%dt0)
+    dtr_count = 0
+    dtr_retries = 0
+    IF (MPIvar%glob_id .EQ. 0) WRITE (6, '(A,ES11.3,A,ES11.3)') ' DT RAMP: dt increased to ', time%dt, &
+         ' from ', dtr_prev
+  ENDSUBROUTINE dt_ramp_after_step
+
+  LOGICAL FUNCTION dt_ramp_finished()
+    dt_ramp_finished = dt_ramp_active() .AND. dtr_done
+  END FUNCTION dt_ramp_finished
+
+  LOGICAL FUNCTION dt_ramp_retry(reason)
+    ! A failed step of the dt ramp: back to the state before it, with half the dt increase
+    ! of the level (in log dt; at the first level dt / dt_ramp_factor). .FALSE.: no retry left.
+    CHARACTER(LEN=*), INTENT(IN) :: reason
+    REAL*8 :: dt_failed, dt_new
+    dt_ramp_retry = .FALSE.
+    IF (.NOT. (dt_ramp_active() .AND. dtr_valid)) RETURN
+    dt_failed = time%dt
+    IF (dtr_prev > 0.d0) THEN
+       dt_new = SQRT(dtr_prev*dt_failed)
+    ELSE
+       dt_new = dt_failed/time%dt_ramp_factor
+    END IF
+    IF (dtr_retries >= time%dt_ramp_max_retries .OR. dt_new < 1.d-3*time%dt_ramp_start) THEN
+       IF (MPIvar%glob_id .EQ. 0) WRITE (6, *) "DT STEP FAILED, no retry left: ", TRIM(reason)
+       RETURN
+    END IF
+    dtr_retries = dtr_retries + 1
+    IF (MPIvar%glob_id .EQ. 0) THEN
+       WRITE (6, '(/,A)') '***************************************************************'
+       WRITE (6, '(A,I0,A,I0,2A)') 'DT STEP REJECTED (', dtr_retries, '/', time%dt_ramp_max_retries, '): ', TRIM(reason)
+       WRITE (6, '(A,ES12.4,A,ES12.4)') '  dt = ', dt_failed, ' -> ', dt_new
+       WRITE (6, '(A,/)') '***************************************************************'
+    END IF
+    CALL rollback_time_step(dtr_state)
+    time%dt = dt_new                     ! the level goes on with the smaller dt
+    dtr_count = 0
+    dt_ramp_retry = .TRUE.
+  END FUNCTION dt_ramp_retry
+
+  LOGICAL FUNCTION impurity_ramp_linear()
+    impurity_ramp_linear = TRIM(switch%impurity_ramp_mode) == 'linear'
+  END FUNCTION impurity_ramp_linear
+
   SUBROUTINE increase_impurity()
-    ! Next impurity level: concentrations x impurity_ramp_factor, stopping exactly at the target
+    ! Next impurity level, stopping exactly at the target:
+    ! geometric: concentrations x impurity_ramp_factor;
+    ! linear: + imp_step x target, the step x impurity_ramp_growth (up to impurity_ramp_step_max)
+    ! when the previous level converged without retry.
     REAL*8 :: factor
     IF (ramp_kind /= ramp_kind_impurity) THEN
        ramp_kind = ramp_kind_impurity
        ramp_factor_limit = 0.d0                     ! the D-step limit does not apply here
     END IF
-    factor = MAX(1.d0/switch%impurity_ramp_factor, imp_scale)
-    IF (ramp_factor_limit > 0.d0 .AND. factor < ramp_factor_limit) factor = ramp_factor_limit
+    IF (impurity_ramp_linear()) THEN
+       IF (imp_levels > 0 .AND. .NOT. imp_level_retried) &
+            imp_step = MIN(imp_step*switch%impurity_ramp_growth, switch%impurity_ramp_step_max)
+       ! no last sliver: when less than a quarter step would remain, go to the target now
+       IF (1.d0 - imp_scale - imp_step < 0.25d0*imp_step .AND. 1.d0 - imp_scale <= switch%impurity_ramp_step_max) THEN
+          factor = imp_scale
+       ELSE
+          factor = imp_scale/MIN(imp_scale + imp_step, 1.d0)
+       END IF
+    ELSE
+       factor = MAX(1.d0/switch%impurity_ramp_factor, imp_scale)
+       IF (ramp_factor_limit > 0.d0 .AND. factor < ramp_factor_limit) factor = ramp_factor_limit
+    END IF
+    imp_levels = imp_levels + 1
+    imp_level_retried = .FALSE.
     ramp_last_factor = factor
     CALL scale_ramp_parameter(factor)
     IF (MPIvar%glob_id .EQ. 0) THEN
        WRITE (6, *) "************************************************"
        WRITE (6, '(A,ES11.3,A,64ES11.3)') " Increasing impurity concentration: ", imp_scale, &
             " of the target, concentrations ", phys%impurity_concentrations
+       IF (impurity_ramp_linear()) WRITE (6, '(A,ES11.3,A)') " Impurity step: ", imp_scale*(1.d0 - factor), &
+            " of the target"
        WRITE (6, *) "************************************************"
     END IF
     CALL ramp_start_level_dt()
@@ -2093,14 +2220,23 @@ ENDSUBROUTINE update_delta_te
     ! (a variable dt is only consistent with the first-order scheme, tis = 1)
     IF (.NOT. switch%psdtime .OR. time%ramp_dt_start <= 0.d0 .OR. time%tis /= 1) RETURN
     time%dt = MIN(time%ramp_dt_start, time%dt0)
+    ramp_dt_count = 0
     IF (MPIvar%glob_id .EQ. 0) WRITE (6, *) "Ramp time step reset to dt = ", time%dt
   ENDSUBROUTINE ramp_start_level_dt
 
   SUBROUTINE ramp_grow_dt(iterations)
-    ! Grow dt after a step of the current D level whose Newton solve was easy
+    ! Grow dt within a level: every ramp_dt_steps time steps if given, else after a step
+    ! whose Newton solve was easy
     INTEGER, INTENT(IN) :: iterations
     IF (.NOT. switch%psdtime .OR. time%ramp_dt_start <= 0.d0 .OR. time%tis /= 1) RETURN
-    IF (time%dt >= time%dt0 .OR. iterations > MAX(1, numer%nrp/2)) RETURN
+    IF (time%dt >= time%dt0) RETURN
+    IF (time%ramp_dt_steps > 0) THEN
+       ramp_dt_count = ramp_dt_count + 1
+       IF (ramp_dt_count < time%ramp_dt_steps) RETURN
+       ramp_dt_count = 0
+    ELSEIF (iterations > MAX(1, numer%nrp/2)) THEN
+       RETURN
+    END IF
     time%dt = MIN(time%dt*time%ramp_dt_growth, time%dt0)
     IF (MPIvar%glob_id .EQ. 0) WRITE (6, *) "Ramp time step increased to dt = ", time%dt
   ENDSUBROUTINE ramp_grow_dt
@@ -2130,9 +2266,17 @@ ENDSUBROUTINE update_delta_te
     ! reduction in log D. Returns .FALSE. when no retry is possible (caller stops as before).
     CHARACTER(LEN=*), INTENT(IN) :: reason
     REAL*8 :: new_factor, D_ok, c_ok
+    LOGICAL :: linear, too_small
     ramp_retry_step = .FALSE.
     IF (.NOT. (switch%psdtime .AND. switch%ramp_retry .AND. ramp_accepted_valid)) RETURN
-    IF (ramp_retries >= switch%ramp_max_retries .OR. ramp_last_factor > 0.999d0) THEN
+    ! linear impurity ramp: the step is halved (in concentration), down to 1e-4 x target
+    linear = ramp_kind == ramp_kind_impurity .AND. impurity_ramp_linear()
+    IF (linear) THEN
+       too_small = imp_scale*(1.d0 - ramp_last_factor) < 2.d-4
+    ELSE
+       too_small = ramp_last_factor > 0.999d0
+    END IF
+    IF (ramp_retries >= switch%ramp_max_retries .OR. too_small) THEN
        IF (MPIvar%glob_id .EQ. 0) THEN
           IF (ramp_kind == ramp_kind_impurity) THEN
              WRITE (6, *) "IMPURITY STEP FAILED, no retry left: ", TRIM(reason)
@@ -2143,9 +2287,16 @@ ENDSUBROUTINE update_delta_te
        RETURN
     END IF
     ramp_retries = ramp_retries + 1
-    new_factor = SQRT(ramp_last_factor)
     D_ok = phys%diff_n/ramp_last_factor
     c_ok = imp_scale*ramp_last_factor
+    IF (linear) THEN
+       imp_step = 0.5d0*(imp_scale - c_ok)
+       new_factor = c_ok/(c_ok + imp_step)
+       imp_level_retried = .TRUE.
+    ELSE
+       new_factor = SQRT(ramp_last_factor)
+       IF (ramp_kind == ramp_kind_impurity) imp_level_retried = .TRUE.
+    END IF
     IF (MPIvar%glob_id .EQ. 0 .AND. ramp_kind == ramp_kind_impurity) THEN
        WRITE (6, '(/,A)') '***************************************************************'
        WRITE (6, '(A,I0,A,I0,2A)') 'IMPURITY STEP REJECTED (', ramp_retries, '/', switch%ramp_max_retries, '): ', TRIM(reason)
@@ -2164,7 +2315,7 @@ ENDSUBROUTINE update_delta_te
     CALL rollback_time_step(ramp_accepted)
     CALL scale_ramp_parameter(new_factor/ramp_last_factor)
     ramp_last_factor = new_factor
-    ramp_factor_limit = new_factor
+    IF (.NOT. linear) ramp_factor_limit = new_factor
     ! same sequence as after a reduction in the time loop
     CALL update_solution()
     time%it = 0

@@ -449,6 +449,10 @@ MODULE types
      LOGICAL :: impurity_ramp    ! psdtime + impurity_radiation: once D reaches diffmin, ramp the impurity concentrations up to their target
      REAL*8  :: impurity_ramp_start  ! impurity_ramp: starting concentrations, as a fraction of the target ones
      REAL*8  :: impurity_ramp_factor ! impurity_ramp: concentration growth factor per converged level (>1)
+     CHARACTER(LEN=16) :: impurity_ramp_mode ! 'geometric' (x impurity_ramp_factor) or 'linear' (+ adaptive step)
+     REAL*8  :: impurity_ramp_step     ! linear: first step, as a fraction of the target concentrations
+     REAL*8  :: impurity_ramp_growth   ! linear: step x growth after a level converged without retry (>= 1)
+     REAL*8  :: impurity_ramp_step_max ! linear: largest step, as a fraction of the target concentrations
      INTEGER :: shockcp ! Shock capturing option
      INTEGER :: limrho  ! Add a source for limiting the min value of rho
      INTEGER :: difcor  ! Add diffusion in corners
@@ -565,7 +569,14 @@ MODULE types
      REAL*8      :: dt_growth_factor = 1.2d0
      INTEGER     :: dt_growth_easy_steps = 2
      REAL*8      :: ramp_dt_start = 0.d0  ! psdtime: dt at the start of each D level (0: always dt0)
-     REAL*8      :: ramp_dt_growth = 4.d0 ! psdtime: dt growth factor per easy step, up to dt0
+     REAL*8      :: ramp_dt_growth = 4.d0 ! psdtime: dt growth factor per easy step (or every ramp_dt_steps steps), up to dt0
+     INTEGER     :: ramp_dt_steps = 0     ! psdtime: time steps per dt value in each level (0: grow after each easy step)
+     ! dt ramp of a plain (legacy) time run, e.g. the initialisation: dt levels
+     ! dt_ramp_start, x dt_ramp_factor, ..., dt0, dt_ramp_steps time steps each
+     REAL*8      :: dt_ramp_start = 0.d0  ! first dt (0: no dt ramp)
+     REAL*8      :: dt_ramp_factor = 10.d0 ! dt x factor per level (> 1)
+     INTEGER     :: dt_ramp_steps = 20    ! time steps per dt level
+     INTEGER     :: dt_ramp_max_retries = 5 ! failed steps retried per level (half the increase in log dt)
      TYPE(Time_growth_history_type) :: growth
      REAL*8, ALLOCATABLE :: pending_times(:) ! prescribed endpoints, last entry first
      INTEGER     :: it   ! the number of the current time step

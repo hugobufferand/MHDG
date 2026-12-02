@@ -186,6 +186,10 @@ PROGRAM MHDG
   it0 = 1
   ! For ME, nts is the final global step, including on restart.
   IF (switch%ME .OR. .NOT. time%legacy_input) it0 = time%it + 1
+  ! TIME_LST dt_ramp_start: the first dt of the dt ramp (after any restart)
+  CALL dt_ramp_init()
+  ! TIME_LST ramp_dt_steps: the first level of a ramp also starts at ramp_dt_start
+  IF (time%ramp_dt_steps > 0) CALL ramp_start_level_dt()
   dt0 = time%dt
 
   !*******************************************************
@@ -194,6 +198,7 @@ PROGRAM MHDG
   it = it0
   level_adapted = .FALSE. ! adapt_before_reduce: mesh already adapted at the current D
   DO ! ************ TIME LOOP *********************
+     CALL dt_ramp_capture()
      CALL advance_time_step(newton_result,time_finished)
      IF (time_finished) EXIT
      ! psdtime + ramp_retry: a failed D level goes back to the last converged D, smaller step
@@ -202,6 +207,14 @@ PROGRAM MHDG
            level_adapted = .FALSE.
            it = it + 1
            CYCLE
+        END IF
+        ! dt ramp: a failed step is retried from the previous one with a smaller dt
+        ! (not a step kept as before when Newton only reached nrp iterations)
+        IF (.NOT. newton_limit_accepted(newton_result)) THEN
+           IF (dt_ramp_retry(newton_result%status%message)) THEN
+              it = it + 1
+              CYCLE
+           END IF
         END IF
      END IF
      CALL handle_newton_result(newton_result)
@@ -218,6 +231,12 @@ PROGRAM MHDG
      IF (switch%psdtime .AND. ramp_residual_failed(errlstime)) THEN
         IF (ramp_retry_step('time residual diverged or not finite')) THEN
            level_adapted = .FALSE.
+           it = it + 1
+           CYCLE
+        END IF
+     END IF
+     IF (dt_ramp_active() .AND. ramp_residual_failed(errlstime)) THEN
+        IF (dt_ramp_retry('time residual diverged or not finite')) THEN
            it = it + 1
            CYCLE
         END IF
@@ -336,6 +355,9 @@ PROGRAM MHDG
            CALL update_solution()
            ! TIME_LST ramp_dt_start: dt grows back to dt0 after easy steps
            CALL ramp_grow_dt(newton_result%iterations)
+           ! TIME_LST dt_ramp_start: next dt level, or the end of the dt ramp
+           CALL dt_ramp_after_step()
+           IF (dt_ramp_finished()) EXIT
 
            ! call the adaptive procedure if time refinement is on
            IF((adapt%adaptivity) .AND. (adapt%time_adapt) .AND. (MOD(it,adapt%freq_t_adapt) .EQ. 0)) THEN

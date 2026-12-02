@@ -129,11 +129,38 @@ directory unless absolute paths are supplied:
 - Impurity ramp (`SWITCH_LST`, pseudo-time `psdtime` runs): with
   `impurity_ramp = .true.` the run starts with `impurity_ramp_start` (default
   0.01) times the concentrations of `impurity_model.nml`. Once the diffusion
-  has reached `diffmin` and converged, the concentrations are multiplied by
-  `impurity_ramp_factor` (default 2) at each converged level, up to the target;
-  the run ends at the target. `ramp_retry`, `ramp_dt_start` and
+  has reached `diffmin` and converged, the concentrations step up at each
+  converged level, up to the target; the run ends at the target. The steps depend
+  on `impurity_ramp_mode`:
+  - `'geometric'` (default): multiply by `impurity_ramp_factor` (default 2);
+  - `'linear'`: add `impurity_ramp_step` (default 0.1) times the target. P_rad grows
+    linearly with the concentrations, so every level adds about the same power. After
+    each level converged without retry, the step is multiplied by
+    `impurity_ramp_growth` (default 1.5), up to `impurity_ramp_step_max`
+    (default 0.3). A retry halves the step, which then stays halved for the
+    next level. When less than a quarter step would remain, the step goes straight
+    to the target, if that stays within the max step. `ramp_retry`, `ramp_dt_start` and
   `adapt_before_reduce` apply to these steps as to the D steps. All species
   are scaled together. The balance summary prints the radiated power.
+- dt within the levels of a D or impurity ramp (`TIME_LST`, `psdtime` runs): with
+  `ramp_dt_start > 0` each level starts at that dt, which grows by `ramp_dt_growth`
+  (default 4) up to `dt0`: every `ramp_dt_steps` time steps if it is > 0, else
+  (default 0) after each easy step. With `ramp_dt_steps > 0` the first level starts
+  at `ramp_dt_start` too. A level ends as soon as the residual reaches `tTM`, which
+  can be before dt reaches `dt0`.
+- dt ramp (`TIME_LST`, plain time runs such as an initialisation: `psdtime` and
+  `steady` false, no `time_mode`, `tis = 1`): with `dt_ramp_start > 0` the run
+  starts at dt = `dt_ramp_start`. After `dt_ramp_steps` time steps (default 20)
+  dt is multiplied by `dt_ramp_factor` (default 10), the last level stopping
+  exactly at `dt0`. The run ends with "dt ramp done: dt0 reached" once the `dt0`
+  level has made its steps, or earlier when the time residual reaches `tTM`.
+  `nts` still bounds the total number of steps. A failed step (Newton divergence or
+  solver failure, or a diverged or non-finite time residual) goes back to the state
+  before it. A step where Newton only reaches `nrp` iterations is kept, as it is
+  without the ramp.
+  It is retried with half the dt increase of its level (in log dt; at the first
+  level, dt / `dt_ramp_factor`), up to `dt_ramp_max_retries` (default 5) times
+  per level ("DT STEP REJECTED" in the log).
 
 The feedback gains apply to the existing density and impurity controllers. The spelling
 `feedback_propotional_gain` (and its `_xpr` counterpart) matches the reader.
